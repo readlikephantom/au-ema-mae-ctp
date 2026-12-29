@@ -112,7 +112,8 @@ def entry_and_stop(order, o, h, l, c, reverse_path=False):
 
 def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
            reverse_path=False, *, tick=TICK, multiplier=MULTIPLIER, fee_schedule=None,
-           recovered_quotes=None, repeat_ema20=False, second_band=False):
+           recovered_quotes=None, repeat_ema20=False, second_band=False,
+           entry_filter=None, confirm_ema_exit=None):
     """Keep the original stage restrictions for historical studies unless opted in."""
     trades = []
     curve = []
@@ -202,7 +203,8 @@ def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
         if pos is not None:
             side = pos.order.side
             signed_distance = side * (bar.adj_close - m)
-            if pos.armed and signed_distance < 0:
+            if (pos.armed and signed_distance < 0 and
+                    (confirm_ema_exit is None or confirm_ema_exit(pos, bar, previous))):
                 close_position(bar.close, bar.end, bar.day, "ema20")
             elif signed_distance > 0:
                 pos.armed = True
@@ -245,7 +247,7 @@ def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
                         diagnostics["slow_signals"] += 1
                         if not reclaimed:
                             diagnostics["slow_without_reclaim"] += 1
-                    if group:
+                    if group and (entry_filter is None or entry_filter(bar, trend, entries, group)):
                         if hour_filter and not trend * bar.hour_slope > 0:
                             diagnostics["hour_blocked_signals"] += 1
                         else:

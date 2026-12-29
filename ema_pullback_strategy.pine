@@ -1,9 +1,9 @@
 //@version=6
-strategy("EMA 排列回踩 · 分次入场策略", overlay = true, pyramiding = 0, process_orders_on_close = false)
+strategy("EMA 排列回踩 · V3-A", overlay = true, pyramiding = 0, process_orders_on_close = false)
 
 pivotBars = input.int(3, "摆动点左右确认根数", minval = 1)
-repeatEMA20 = input.bool(true, "第 2 次起允许重复回踩 EMA20", tooltip = "首次仍只允许 EMA20。两项入场扩展均关闭时恢复旧版。")
-secondBand = input.bool(true, "第 2 次允许回踩 EMA144–169", tooltip = "关闭时从第 3 次起才允许慢线区。EMA60 始终从第 2 次起允许。")
+repeatEMA20 = input.bool(true, "第 2 次起允许重复回踩 EMA20", tooltip = "V3-A 默认开启。首次只允许 EMA20。")
+secondBand = input.bool(true, "第 2 次允许回踩 EMA144–169", tooltip = "V3-A 默认开启。关闭时从第 3 次起允许慢线区。")
 requireEMA144 = input.bool(false, "慢线区回踩后必须收复 EMA144", tooltip = "关闭：维持原慢线区支撑条件。开启：多头信号 K 必须收在 EMA144 上方，空头必须收在 EMA144 下方。")
 useHourFilter = input.bool(false, "启用 1 小时 EMA 斜率过滤")
 hourEmaLength = input.int(20, "1 小时 EMA 周期", minval = 1, tooltip = "斜率取最近两根确认的 1 小时 EMA 差值，正值仅允许做多、负值仅允许做空。")
@@ -49,7 +49,7 @@ var float trigger = na
 var float protectiveStop = na
 
 // 入场类别记录在订单备注中，平仓后仍可按实际成交类别归组。
-var array<string> groupNames = array.from("首次 EMA20", "第二次 EMA60", "后续 EMA60", "EMA144/169", "后续 EMA20")
+var array<string> groupNames = array.from("首次 EMA20", "第二次 EMA60", "EMA144/169", "后续 EMA20")
 
 int positionSide = strategy.position_size > 0 ? 1 : strategy.position_size < 0 ? -1 : 0
 // 查成交记录，覆盖入场当根就被止损的情形。
@@ -105,7 +105,7 @@ if maeExit
 plot(entryBarMaeR, "首根 MAE（R）", display = display.data_window)
 
 // 下一笔入场只在策略已确认空仓时挂单。
-if positionSide == 0 and trend != 0 and not locked and directionAllowed
+if bar_index >= 168 and positionSide == 0 and trend != 0 and not locked and directionAllowed
     // 用趋势方向统一表示从趋势一侧回踩（空头为反抽）。
     float extreme = trend == 1 ? low : high
     bool signalBody = trend * (close - open) > 0
@@ -118,11 +118,12 @@ if positionSide == 0 and trend != 0 and not locked and directionAllowed
         setupGroup := 0
     // 同根满足多个位置时只挂一单，按满足条件的最深位置归组。
     else if entries >= (secondBand ? 1 : 2) and touchBand
-        setupGroup := 3
+        setupGroup := 2
     else if entries >= 1 and touch60
-        setupGroup := entries == 1 ? 1 : 2
+        // 第三次起跳过归为 EMA60 的整根信号，包括同时满足 EMA20 的情况。
+        setupGroup := entries == 1 ? 1 : -1
     else if repeatEMA20 and entries >= 1 and touch20
-        setupGroup := 4
+        setupGroup := 3
     float candidateStop = trend == 1 ? lastLow - tick : lastHigh + tick
     if signalBody and setupGroup >= 0 and not na(candidateStop) and trend * (extreme - candidateStop) > 0
         trigger := trend == 1 ? high + tick : low - tick
@@ -201,7 +202,7 @@ if (barstate.islastconfirmedhistory or barstate.islast) and showStats
     string filterStatus = requireEMA144 ? "开启" : "关闭"
     string hourStatus = useHourFilter ? "1H EMA" + str.tostring(hourEmaLength) + (na(hourSlope) or hourSlope == 0 ? " 无方向" : hourSlope > 0 ? " ↑" : " ↓") : "1H 过滤关闭"
     string maeStatus = useMaeExit ? "MAE " + str.tostring(maeThreshold, "0.00") + "R" : "MAE 关闭"
-    table.cell(statsPanel, 0, 0, "已平仓分组统计 · 收复 EMA144：" + filterStatus + " · " + hourStatus + " · " + maeStatus + " · " + strategy.account_currency, text_color = color.white, bgcolor = titleBg, text_size = size.small)
+    table.cell(statsPanel, 0, 0, "V3-A 已平仓分组统计 · 收复 EMA144 " + filterStatus + " · " + hourStatus + " · " + maeStatus + " · " + strategy.account_currency, text_color = color.white, bgcolor = titleBg, text_size = size.small)
     for column = 0 to array.size(headers) - 1
         table.cell(statsPanel, column, 1, array.get(headers, column), text_color = color.white, bgcolor = titleBg, text_size = size.small)
     for group = 0 to array.size(groupNames) - 1

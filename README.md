@@ -2,27 +2,26 @@
 
 这个仓库保存沪金 5 分钟多空策略的 CTP SimNow 仿真代码、只读行情图、评价工作簿及上期所 18 品种回测。研究快照截至 2026-12-28。仿真与实盘成交尚未验证。
 
-## 当前 CTP 仿真版本 V3-A
+## 当前策略 V3-A
 
-同一轮均线排列内，首次只接受 EMA20，第 2 次允许 EMA20、EMA60 和慢线区，第 3 次起跳过归为 EMA60 的整根信号。首根 MAE 达 0.5R 时收盘退出。EMA20 离场激活后，单次反向收破即退出。
+TradingView 与 CTP SimNow 使用相同的 5 分钟入场和离场规则。首笔只允许 EMA20，第 2 笔允许 EMA20、EMA60 和 EMA144–169，第 3 笔起跳过归为 EMA60 的整根信号，即使同时满足 EMA20。慢线区仍有最高归类优先级。首根 MAE 达 0.5R 时收盘退出。EMA20 离场激活后，单次反向收破即退出。
 
-沪金 2021-01-05 至 2026-12-28 的 [V3-A 历史基准](回测/wt_ema_pullback/paper/au/ctp_mae/au_v3a_trades.csv) 共 1,751 笔。固定 1 手、本金 50 万元、单边滑点 1 tick，净利润 384,880 元，年化 10.02%，最大回撤率 7.68%，盈利因子 1.54。历史基准使用回测费用和 OHLC 成交模型。下方 TradingView 脚本、评价报告和 18 品种比较对应 V2。
+- [TradingView V3-A 脚本](ema_pullback_strategy.pine) · [CTP 仿真与行情图](回测/wt_ema_pullback/paper/au/ctp_mae/README.md)
+- [V3-A 策略评价](回测/ema_pullback_au5m/shfe_mae/reentry/新版策略评价.md) · [V3-A 与 V2 对比](回测/ema_pullback_au5m/shfe_mae/reentry/回测对比.md)
+- [评价体系工作簿](机器学习与交易策略评价体系.xlsx) · [沪金 V3-A 逐笔交易](回测/ema_pullback_au5m/shfe_mae/v3a/au_trades.csv) · [分品种指标](回测/ema_pullback_au5m/shfe_mae/v3a/comparison.csv)
 
-## 从这里开始
+## 历史回测
 
-- [CTP 仿真与行情图使用说明](回测/wt_ema_pullback/paper/au/ctp_mae/README.md) · [策略信号](回测/wt_ema_pullback/paper/au/ctp_mae/mae.py) · [委托与回报](回测/wt_ema_pullback/paper/au/ctp_mae/strategy_ctp.py) · [风控参数](回测/wt_ema_pullback/paper/au/ctp_mae/risk_limits.json)
-- [TradingView 策略](ema_pullback_strategy.pine) · [新版规则与四种对照](回测/ema_pullback_au5m/shfe_mae/reentry/回测对比.md)
-- [机器学习与交易策略评价体系](机器学习与交易策略评价体系.xlsx) · [新版策略评价](回测/ema_pullback_au5m/shfe_mae/reentry/新版策略评价.md)
-- [沪金逐笔交易](回测/ema_pullback_au5m/shfe_mae/reentry/au_trades.csv) · [品种比较](回测/ema_pullback_au5m/shfe_mae/reentry/comparison.csv) · [年度结果](回测/ema_pullback_au5m/shfe_mae/reentry/annual.csv) · [入场分组](回测/ema_pullback_au5m/shfe_mae/reentry/groups.csv)
+| 范围 | 版本 | 净利润（元） | 年化 | 最大回撤率 | 夏普 | 卡玛 | PF |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 沪金 | V2 | 345,360 | 9.18% | 10.41% | 1.04 | 0.88 | 1.45 |
+| 沪金 | V3-A | 384,880 | 10.02% | 7.68% | 1.17 | 1.31 | 1.54 |
+| 18 品种组合 | V2 | −953,697 | −1.86% | 11.03% | −1.54 | −0.17 | 0.82 |
+| 18 品种组合 | V3-A | −779,711 | −1.50% | 9.85% | −1.29 | −0.15 | 0.84 |
 
-## V2 历史评价
+沪金样本为 2021-01-05 至 2026-12-28，每品种本金 50 万元、固定 1 手、单边滑点 1 tick。V3-A 沪金在历史样本上达到风险收益门槛，组合成本后期望仍为负。样本外和仿真验证待完成。
 
-| 范围 | 净利润（元） | 年化 | 最大回撤率 | 夏普 | 卡玛 | 盈利因子 |
-|---|---:|---:|---:|---:|---:|---:|
-| 沪金 | 345,360 | 9.18% | 10.41% | 1.044 | 0.88 | 1.45 |
-| 18 品种组合 | −953,697 | −1.86% | 11.03% | −1.536 | −0.17 | 0.82 |
-
-每品种本金 50 万元、固定 1 手，单边滑点 1 tick。沪金卡玛未达到准入要求，且盈利集中在最后两年。组合成本后期望为负。仿真风控的估算费率与历史费用不同，当前结果不能视作仿真收益。
+TradingView 使用 Pine Script v6，建议加载标准 5 分钟 K 线。复核基准时保留两项入场开关开启、1 小时过滤和强制收复 EMA144 关闭、首根 MAE 为 0.5R。图表交易属性按品种设置本金、手数、手续费和滑点。仓库表格来自本地 Python 回放，平台数据和成交假设会影响结果。
 
 ## 环境与边界
 
@@ -35,4 +34,4 @@ node 回测/wt_ema_pullback/paper/au/ctp_mae/test_chart.js
 
 仿真依赖原项目的 WonderTrader、Docker、OpenCTP、交易日历、行情数据库和本地私密配置。需要补齐行情时还需原项目的数据管线与 KS_MINIO_ENDPOINT 环境变量。日历只验证到 2026 年末。启动前核对空仓与挂单，程序退出后本地止损失效。禁止将账户配置提交到仓库。
 
-[回测入口](回测/ema_pullback_au5m/shfe_mae/compare_reentries.py) 需要原始连续行情快照和费用表。reentry 目录保存新版结果，results 保存旧版对照，基准规则文档仅用于历史复核。
+[V3-A 复算入口](回测/ema_pullback_au5m/shfe_mae/evaluate_v3a.py) 使用本地连续行情、费用表和 V2 存档。v3a 目录保存最新逐笔交易与评价数据，reentry 的原始 CSV 与逐笔文件保留 V2，两个报告入口指向最新评价与比较。

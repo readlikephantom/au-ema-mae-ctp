@@ -12,7 +12,7 @@
 | 摆动点 | 左右各 3 根，右侧第 3 根收盘确认 |
 | 突破与止损偏移 | 各 1 个最小价位，沪金回测为 0.02 元/克，模拟时读取合约参数 |
 | 首根 MAE | 开启，阈值 0.5R，含等号 |
-| 1 小时 EMA 过滤、强制收复 EMA144 | 均关闭。使用新版 Pine 复核本版时，还需关闭“第 2 次起允许重复回踩 EMA20”和“第 2 次允许回踩 EMA144–169” |
+| 1 小时 EMA 过滤、强制收复 EMA144 | 均关闭。使用 V2 Pine 复核本版时，还需关闭“第 2 次起允许重复回踩 EMA20”和“第 2 次允许回踩 EMA144–169” |
 | 其他规则 | 不使用缺口入场、第三根退出、固定止盈、移动止损或机器学习决策 |
 
 与本地历史对照时，沿用前一交易日选定的主力与复权因子。EMA、摆动点及回踩比较使用同一连续价格尺度。触发、成交和止损使用实际合约价格。跨合约引用摆动点时先除以当前复权因子，再向止损外侧对齐最小价位。价格比较和风险距离尽量用整数 tick。
@@ -100,4 +100,4 @@ MAE 或 EMA20 在收盘触发退出时，该收盘不再生成开仓信号。盘
 - [MAE 单独启用的逐笔成交](early_feature_study/mae_trades.csv)
 - [回测主流程](backtest.py)
 - [首根成交后路径及 MAE 实现](early_feature_study.py)
-- [Pine 策略](../../ema_pullback_strategy.pine)
+- [Pine 策略](https://github.com/readlikephantom/au-ema-mae-ctp/blob/ae81728dfe29d3fb6f2ba0407bd04536278252aa/ema_pullback_strategy.pine)
