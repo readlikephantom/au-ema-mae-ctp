@@ -100,7 +100,7 @@ function init(data){
  }
  warm=String(data.through);tfDay=String(data.day);
  set('barLabel','已收 '+signalMinutes+' 分钟 K 线');
- set('frames','5 分钟 · 双向');
+ set('frames',(data.version || '—')+' · 5 分钟 · 双向');
  for(let b of $('tabs').children)b.classList.toggle('active',Number(b.dataset.period)===period);
  all=[];offset=0;cross=null;limit=cv.clientWidth<500?35:78;
  set('source','交易日 '+tfDay.slice(0,4)+'-'+tfDay.slice(4,6)+'-'+tfDay.slice(-2)+'　·　上海时间　·　行情与策略独立连接');

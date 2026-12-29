@@ -2,6 +2,12 @@
 
 这个仓库保存沪金 5 分钟多空策略的 CTP SimNow 仿真代码、只读行情图、评价工作簿及上期所 18 品种回测。研究快照截至 2026-12-28。仿真与实盘成交尚未验证。
 
+## 当前 CTP 仿真版本 V3-A
+
+同一轮均线排列内，首次只接受 EMA20，第 2 次允许 EMA20、EMA60 和慢线区，第 3 次起跳过归为 EMA60 的整根信号。首根 MAE 达 0.5R 时收盘退出。EMA20 离场激活后，单次反向收破即退出。
+
+沪金 2021-01-05 至 2026-12-28 的 [V3-A 历史基准](回测/wt_ema_pullback/paper/au/ctp_mae/au_v3a_trades.csv) 共 1,751 笔。固定 1 手、本金 50 万元、单边滑点 1 tick，净利润 384,880 元，年化 10.02%，最大回撤率 7.68%，盈利因子 1.54。历史基准使用回测费用和 OHLC 成交模型。下方 TradingView 脚本、评价报告和 18 品种比较对应 V2。
+
 ## 从这里开始
 
 - [CTP 仿真与行情图使用说明](回测/wt_ema_pullback/paper/au/ctp_mae/README.md) · [策略信号](回测/wt_ema_pullback/paper/au/ctp_mae/mae.py) · [委托与回报](回测/wt_ema_pullback/paper/au/ctp_mae/strategy_ctp.py) · [风控参数](回测/wt_ema_pullback/paper/au/ctp_mae/risk_limits.json)
@@ -9,7 +15,7 @@
 - [机器学习与交易策略评价体系](机器学习与交易策略评价体系.xlsx) · [新版策略评价](回测/ema_pullback_au5m/shfe_mae/reentry/新版策略评价.md)
 - [沪金逐笔交易](回测/ema_pullback_au5m/shfe_mae/reentry/au_trades.csv) · [品种比较](回测/ema_pullback_au5m/shfe_mae/reentry/comparison.csv) · [年度结果](回测/ema_pullback_au5m/shfe_mae/reentry/annual.csv) · [入场分组](回测/ema_pullback_au5m/shfe_mae/reentry/groups.csv)
 
-## 历史评价
+## V2 历史评价
 
 | 范围 | 净利润（元） | 年化 | 最大回撤率 | 夏普 | 卡玛 | 盈利因子 |
 |---|---:|---:|---:|---:|---:|---:|

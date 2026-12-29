@@ -17,7 +17,7 @@ import recovery
 from risk_manager import RiskManager
 import broker_orders
 from recovery import flat
-from mae import Model
+from mae import Model, STRATEGY_ID
 from feed import BarBuilder, Quote, SHANGHAI, boundary
 from strategy import price_tick, TIMEFRAMES, Bar, check_timeframes
 
@@ -27,7 +27,7 @@ check_route = ctp.check_route
 def callbacks(base, symbol, events):
     class Strategy(base):
         def __init__(self):
-            super().__init__("au_mae_v2")
+            super().__init__(STRATEGY_ID)
 
         def on_init(self, context):
             context.stra_sub_ticks(symbol)
@@ -73,7 +73,7 @@ class Session:
         self.last_quote_time = None
         self.ticks = self.closed = self.count = 0
         self.wait_until = None
-        self.log("started", symbol=self.symbol, orders_enabled=armed, strategy="au_mae_v2")
+        self.log("started", symbol=self.symbol, orders_enabled=armed, strategy=STRATEGY_ID)
 
     def log(self, kind, **values):
         record = dict(kind=kind, at=datetime.now(SHANGHAI).isoformat(), **values)
@@ -307,9 +307,9 @@ def main():
     if mode != "check" and not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise ValueError("必须从终端手动启动")
 
-    if mode not in ("observe","check","interactive") or plan["launch_mode"] != mode or carry or plan["strategy_id"] != "au_mae_v2":
+    if mode not in ("observe","check","interactive") or plan["launch_mode"] != mode or carry or plan["strategy_id"] != STRATEGY_ID:
         raise ValueError("仅支持空仓启动新版 MAE 仿真")
-    print(f"SimNow {day} {raw} 5分钟双向，每次1手。停止程序后本地保护失效，未平仓需人工接管。")
+    print(f"SimNow V3-A {day} {raw} 5分钟双向，每次1手。停止程序后本地保护失效，未平仓需人工接管。")
     armed = False
     if mode == "interactive":
         expected = f"SIM {raw}"

@@ -16,6 +16,7 @@ WORKSPACE = HERE.parents[4]
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[2]), str(WORKSPACE / "pipelines")]
 import preflight
 from prepare_au import prepare
+from mae import STRATEGY_ID
 from market import trading_dates
 from preflight import check_route
 import recovery
@@ -78,7 +79,7 @@ def build_plan(report, settings, out, broker=None, *, mode="interactive"):
     plan = prepare(args, supplement=supplemental_bars)
     if plan["warmup"][-1][2] != days[-2] or set(days[-26:-1]).intersection(plan["warmup_skipped_days"]):
         raise ValueError("最近 25 个完整交易日存在缺口，已停止启动。")
-    plan.update(strategy_id="au_mae_v2", launch_mode=mode, instrument=catalog[raw], trading_day=day, account_key=account, recovery=carry)
+    plan.update(strategy_id=STRATEGY_ID, launch_mode=mode, instrument=catalog[raw], trading_day=day, account_key=account, recovery=carry)
     limits = risk_manager.validate(json.loads((HERE / "risk_limits.json").read_text()))
     plan["risk_limits"] = limits
     plan["risk_seed"] = risk_manager.restore(RUNS, plan)
@@ -117,7 +118,7 @@ def main():
     out = RUNS / f"ema_{stamp}"
     out.mkdir(parents=True)
     report = RUNS / f"preflight_{stamp}.json"
-    print(f"沪金 EMA · SimNow 仿真。先运行无委托预检，登录可能确认仿真结算单。\n记录目录 {out}", flush=True)
+    print(f"沪金 EMA V3-A · SimNow 仿真。先运行无委托预检，登录可能确认仿真结算单。\n记录目录 {out}", flush=True)
     runner = ["bash", str(HERE / "run_preflight.sh")]
     result = subprocess.run([*runner, "connect", str(CONFIG), str(report), "120"], stdout=subprocess.DEVNULL)
     if result.returncode:

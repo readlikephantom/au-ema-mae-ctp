@@ -116,6 +116,28 @@ class Checks(unittest.TestCase):
             self.ctx.stra_sell.assert_called_once()
             self.assertEqual(s.order["reason"],"early_exit")
 
+    def test_v3a_entry_priority(self):
+        # Mirror the long setup around 800 for the short cases.
+        for side in (1, -1):
+            for count, depth, group in [
+                (0, 3, "EMA20 first"), (1, 3, "EMA60 second"),
+                (2, 3, None), (3, 1, "EMA20 later"), (2, 5, "EMA144/169"),
+            ]:
+                with self.subTest(side=side, count=count, depth=depth):
+                    m = Model(.02)
+                    m.age = 169
+                    m.entries = count
+                    m.trend = side
+                    m.levels = {n: 800-side*i*2 for i, n in enumerate((20,60,144,169))}
+                    m.pivot[side] = 800-side*8
+                    prices = [800-side*depth, 800+side*2]
+                    bar = Bar(1,2,1,1,"au",1,False,True,False,False,
+                              800,max(prices),min(prices),800+side)
+                    m.history.append(bar)
+                    result = m.close_bar(bar)
+                    self.assertEqual(result and result["group"], group)
+                    self.assertEqual(m.entries, count)
+
     def test_stop(self):
         for d in (1,-1):
             m=Model(.02)

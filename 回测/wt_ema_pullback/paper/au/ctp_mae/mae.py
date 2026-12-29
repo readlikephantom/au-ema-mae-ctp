@@ -3,6 +3,9 @@ from collections import deque
 from math import floor, ceil
 
 
+STRATEGY_ID = "au_mae_v3a"
+
+
 class Model:
     def __init__(self, tick):
         self.tick = tick
@@ -66,7 +69,10 @@ class Model:
         if self.entries and touch(144) and d*(c-z) >= 0:
             group = "EMA144/169"
         elif self.entries and touch(60) and d*(c-b) > 0:
-            group = "EMA60 second" if self.entries == 1 else "EMA60 later"
+            # V3-A skips the whole EMA60 setup, including overlapping EMA20 touches.
+            if self.entries >= 2:
+                return
+            group = "EMA60 second"
         elif touch(20) and d*(c-a) > 0:
             group = "EMA20 later" if self.entries else "EMA20 first"
         else:

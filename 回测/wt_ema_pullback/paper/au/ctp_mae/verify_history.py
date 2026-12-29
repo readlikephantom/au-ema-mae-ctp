@@ -10,7 +10,7 @@ from backtest import intrabar_path
 def verify():
     source = base/"shfe_mae"
     bars = pd.read_parquet(source/"data/continuous/au.parquet")
-    expected = pd.read_csv(source/"reentry/au_trades.csv")
+    expected = pd.read_csv(Path(__file__).with_name("au_v3a_trades.csv"))
     prior = pending = None
     actual = []
     for r in bars.itertuples():

@@ -14,6 +14,7 @@ from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import chart_feed as feed
+from mae import STRATEGY_ID
 
 TZ=ZoneInfo("Asia/Shanghai")
 ADDR=("127.0.0.1",18763)
@@ -45,7 +46,7 @@ def closed_trades(path, active):
         return
     plan = read_state(plan_path)
     if (not isinstance(plan, dict) or plan.get("symbol") != active["symbol"]
-            or plan.get("strategy_id") != "au_mae_v2" or not active.get("account_key") or plan.get("account_key") != active["account_key"]):
+            or plan.get("strategy_id") != active.get("strategy_id") or not active.get("strategy_id") or not active.get("account_key") or plan.get("account_key") != active["account_key"]):
         return
     try:
         lines = path.read_text().splitlines()
@@ -100,7 +101,7 @@ class Data:
         self.run, self.plan = run, plan
         self.trade_cache = {}
         self.preview = run.parent == feed.OLD
-        self.history=dict(session=run.name, signal_minutes=plan.get("signal_minutes", 15),
+        self.history=dict(session=run.name, version="V3-A" if plan.get("strategy_id")==STRATEGY_ID else ("预览" if self.preview else "历史版本"), signal_minutes=plan.get("signal_minutes", 15),
                           trend_minutes=plan.get("trend_minutes", 240), symbol=self.plan["symbol"],day=self.plan["trading_day"],
                           bars=[[r[0],r[3],*r[-4:]] for r in self.plan["warmup"]],
                           through=self.plan["warmup_through"])

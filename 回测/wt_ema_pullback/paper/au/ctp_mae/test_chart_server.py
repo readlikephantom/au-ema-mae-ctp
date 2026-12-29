@@ -25,7 +25,7 @@ class Chart(TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(server.feed,'RUNS',Path(tmp)):
             run=Path(tmp)/'ema_12'
             run.mkdir()
-            plan=dict(symbol='SHFE.au.2702',strategy_id='au_mae_v2',account_key='SECRET',
+            plan=dict(symbol='SHFE.au.2702',strategy_id=server.STRATEGY_ID,account_key='SECRET',
                       settings=dict(multiplier=1000,fee_bps=1),trading_day=20261229,
                       warmup=[],warmup_through=202612281500,signal_minutes=5,trend_minutes=60)
             (run/'plan.json').write_text(json.dumps(plan))
@@ -38,6 +38,8 @@ class Chart(TestCase):
             path=run/'trades.jsonl'
             path.write_text('\n'.join(json.dumps(dict(trade,side=d)) for d in (1,-1)))
             data=server.Data(run)
+            self.assertEqual(data.history["version"], "V3-A")
+            self.assertEqual(list(server.closed_trades(path,dict(plan,strategy_id="au_mae_v2"))),[])
             snap=data.snapshot(0)
             self.assertEqual(snap['events'][0]['timestamp'],stamp)
             self.assertEqual(snap['side'],-1)
