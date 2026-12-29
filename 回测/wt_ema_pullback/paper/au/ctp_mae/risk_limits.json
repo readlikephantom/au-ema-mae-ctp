@@ -1,0 +1,8 @@
+{
+  "enforce": true,
+  "max_trade_loss": 5000,
+  "daily_loss": 10000,
+  "max_drawdown": 10000,
+  "loss_streak": 3,
+  "daily_entries": 5
+}

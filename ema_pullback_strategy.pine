@@ -1,0 +1,212 @@
+//@version=6
+strategy("EMA 排列回踩 · 分次入场策略", overlay = true, pyramiding = 0, process_orders_on_close = false)
+
+pivotBars = input.int(3, "摆动点左右确认根数", minval = 1)
+repeatEMA20 = input.bool(true, "第 2 次起允许重复回踩 EMA20", tooltip = "首次仍只允许 EMA20。两项入场扩展均关闭时恢复旧版。")
+secondBand = input.bool(true, "第 2 次允许回踩 EMA144–169", tooltip = "关闭时从第 3 次起才允许慢线区。EMA60 始终从第 2 次起允许。")
+requireEMA144 = input.bool(false, "慢线区回踩后必须收复 EMA144", tooltip = "关闭：维持原慢线区支撑条件。开启：多头信号 K 必须收在 EMA144 上方，空头必须收在 EMA144 下方。")
+useHourFilter = input.bool(false, "启用 1 小时 EMA 斜率过滤")
+hourEmaLength = input.int(20, "1 小时 EMA 周期", minval = 1, tooltip = "斜率取最近两根确认的 1 小时 EMA 差值，正值仅允许做多、负值仅允许做空。")
+useMaeExit = input.bool(true, "启用首根 MAE 提前离场")
+maeThreshold = input.float(0.5, "首根 MAE 阈值（R）", minval = 0.01, step = 0.05, tooltip = "R 为实际入场价到初始结构止损价的距离。成交后的首根 K 线内最大不利波动达到阈值时，于该根收盘平仓。")
+showStats = input.bool(true, "显示分组统计表")
+e20 = ta.ema(close, 20)
+e60 = ta.ema(close, 60)
+e144 = ta.ema(close, 144)
+e169 = ta.ema(close, 169)
+plot(e20, "EMA20", color.orange)
+plot(e60, "EMA60", color.blue)
+band1 = plot(e144, "EMA144", color.teal)
+band2 = plot(e169, "EMA169", color.new(color.teal, 35))
+fill(band1, band2, color.new(color.teal, 92))
+
+float swingLow = ta.pivotlow(low, pivotBars, pivotBars)
+float swingHigh = ta.pivothigh(high, pivotBars, pivotBars)
+float lastLow = ta.valuewhen(not na(swingLow), swingLow, 0)
+float lastHigh = ta.valuewhen(not na(swingHigh), swingHigh, 0)
+int trend = e20 > e60 and e60 > e144 and e144 > e169 ? 1 : e20 < e60 and e60 < e144 and e144 < e169 ? -1 : 0
+float tick = syminfo.mintick
+
+// 非小时收盘时沿用上一个确认值，小时收盘时采用刚确认的值。
+hourEmaSlope() =>
+    float ema = ta.ema(close, hourEmaLength)
+    ema - ema[1]
+
+if useHourFilter and timeframe.in_seconds() > timeframe.in_seconds("60")
+    runtime.error("启用 1 小时过滤时，请使用 1 小时或更短的图表周期。")
+
+float priorHourSlope = request.security(syminfo.tickerid, "60", hourEmaSlope()[1], lookahead = barmerge.lookahead_on)
+float closingHourSlope = request.security(syminfo.tickerid, "60", hourEmaSlope(), lookahead = barmerge.lookahead_off)
+bool hourClosed = barstate.isconfirmed and time_close == time_close("60")
+float hourSlope = hourClosed ? closingHourSlope : priorHourSlope
+bool directionAllowed = not useHourFilter or (not na(hourSlope) and trend * hourSlope > 0)
+plot(hourSlope, "1 小时 EMA 斜率", display = display.data_window)
+
+var bool locked = false
+var int entries = 0
+var bool exitArmed = false
+var float trigger = na
+var float protectiveStop = na
+
+// 入场类别记录在订单备注中，平仓后仍可按实际成交类别归组。
+var array<string> groupNames = array.from("首次 EMA20", "第二次 EMA60", "后续 EMA60", "EMA144/169", "后续 EMA20")
+
+int positionSide = strategy.position_size > 0 ? 1 : strategy.position_size < 0 ? -1 : 0
+// 查成交记录，覆盖入场当根就被止损的情形。
+bool filledOpen = strategy.opentrades > 0 and strategy.opentrades.entry_bar_index(strategy.opentrades - 1) == bar_index
+bool filledClosed = strategy.closedtrades > 0 and strategy.closedtrades.entry_bar_index(strategy.closedtrades - 1) == bar_index
+bool filled = filledOpen or filledClosed
+float shownTrigger = trigger
+float shownStop = positionSide != 0 or filled or nz(strategy.position_size[1]) != 0 ? protectiveStop : na
+
+if filled
+    entries += 1
+if trend != nz(trend[1])
+    entries := 0
+    locked := false
+if trend != 0 and trend * (close - e169) < 0
+    locked := true
+
+// 信号 K 收盘挂单，下一根收盘撤销未成交的入场单及配套止损。
+if not na(trigger)
+    if positionSide == 0
+        strategy.cancel_all()
+    trigger := na
+
+if positionSide == 0 or filled
+    exitArmed := false
+bool emaExit = positionSide != 0 and exitArmed and positionSide * (close - e20) < 0
+if emaExit
+    strategy.close(positionSide == 1 ? "Long" : "Short", comment = "EMA20 收盘离场", immediately = true)
+    exitArmed := false
+else if positionSide != 0 and positionSide * (close - e20) > 0
+    exitArmed := true
+
+// 依据默认 OHLC 成交路径还原触发突破单之后的首根最大不利波动。
+// 跳空直接成交时使用整根 K 线。否则只使用触发价之后的价格路径。
+float entryBarMaeR = na
+if barstate.isconfirmed and filledOpen and positionSide != 0 and not emaExit and not na(shownTrigger) and not na(protectiveStop)
+    float entryPrice = strategy.position_avg_price
+    bool filledAtOpen = positionSide * (open - shownTrigger) >= 0
+    bool highFirst = high - open < open - low
+    bool adverseExtremeAfterEntry = positionSide == 1 ? highFirst : not highFirst
+    float adverseExtreme = positionSide == 1 ? math.min(shownTrigger, close) : math.max(shownTrigger, close)
+    if filledAtOpen or adverseExtremeAfterEntry
+        adverseExtreme := positionSide == 1 ? low : high
+    float riskTicks = math.round(positionSide * (entryPrice - protectiveStop) / tick)
+    float adverseTicks = math.max(0, math.round(positionSide * (entryPrice - adverseExtreme) / tick))
+    if riskTicks > 0
+        entryBarMaeR := adverseTicks / riskTicks
+
+bool maeExit = useMaeExit and not na(entryBarMaeR) and entryBarMaeR >= maeThreshold
+if maeExit
+    strategy.close(positionSide == 1 ? "Long" : "Short", comment = "首根 MAE 提前离场", immediately = true)
+    exitArmed := false
+plot(entryBarMaeR, "首根 MAE（R）", display = display.data_window)
+
+// 下一笔入场只在策略已确认空仓时挂单。
+if positionSide == 0 and trend != 0 and not locked and directionAllowed
+    // 用趋势方向统一表示从趋势一侧回踩（空头为反抽）。
+    float extreme = trend == 1 ? low : high
+    bool signalBody = trend * (close - open) > 0
+    bool touch20 = trend * (close[1] - e20[1]) >= 0 and trend * (extreme - e20) <= 0 and trend * (close - e20) > 0
+    bool touch60 = trend * (close[1] - e60[1]) >= 0 and trend * (extreme - e60) <= 0 and trend * (close - e60) > 0
+    bool touchBand = trend * (close[1] - e144[1]) >= 0 and trend * (extreme - e144) <= 0 and trend * (close - e169) >= 0
+    touchBand := touchBand and (not requireEMA144 or trend * (close - e144) > 0)
+    int setupGroup = -1
+    if entries == 0 and touch20
+        setupGroup := 0
+    // 同根满足多个位置时只挂一单，按满足条件的最深位置归组。
+    else if entries >= (secondBand ? 1 : 2) and touchBand
+        setupGroup := 3
+    else if entries >= 1 and touch60
+        setupGroup := entries == 1 ? 1 : 2
+    else if repeatEMA20 and entries >= 1 and touch20
+        setupGroup := 4
+    float candidateStop = trend == 1 ? lastLow - tick : lastHigh + tick
+    if signalBody and setupGroup >= 0 and not na(candidateStop) and trend * (extreme - candidateStop) > 0
+        trigger := trend == 1 ? high + tick : low - tick
+        protectiveStop := candidateStop
+        string orderNote = (trend == 1 ? "多 " : "空 ") + str.tostring(entries + 1) + " · " + array.get(groupNames, setupGroup)
+        if trend == 1
+            strategy.entry("Long", strategy.long, stop = trigger, comment = orderNote)
+            strategy.exit("Long SL", from_entry = "Long", stop = protectiveStop, comment = "多单结构止损")
+        else
+            strategy.entry("Short", strategy.short, stop = trigger, comment = orderNote)
+            strategy.exit("Short SL", from_entry = "Short", stop = protectiveStop, comment = "空单结构止损")
+
+plot(shownTrigger, "突破挂单价", color.new(color.blue, 25), style = plot.style_circles)
+plot(shownStop, "结构止损", color.red, style = plot.style_linebr)
+
+// 每种入场类别分别统计多空。每个平仓记录只累计一次。
+var int statRows = array.size(groupNames) * 2
+var array<int> tradeCounts = array.new_int(statRows, 0)
+var array<int> winCounts = array.new_int(statRows, 0)
+var array<int> stopCounts = array.new_int(statRows, 0)
+var array<int> maeCounts = array.new_int(statRows, 0)
+var array<float> netProfits = array.new_float(statRows, 0.0)
+var int processedTrades = 0
+
+if strategy.closedtrades > processedTrades
+    int firstTrade = math.max(processedTrades, strategy.closedtrades.first_index)
+    if firstTrade < strategy.closedtrades
+        for tradeNum = firstTrade to strategy.closedtrades - 1
+            string note = strategy.closedtrades.entry_comment(tradeNum)
+            int groupIndex = -1
+            for group = 0 to array.size(groupNames) - 1
+                if str.endswith(note, " · " + array.get(groupNames, group))
+                    groupIndex := group
+                    break
+            if groupIndex >= 0
+                int sideIndex = strategy.closedtrades.size(tradeNum) > 0 ? 0 : 1
+                int index = groupIndex * 2 + sideIndex
+                // profit() 已扣除策略属性中设置的手续费。
+                float profit = strategy.closedtrades.profit(tradeNum)
+                string exitId = strategy.closedtrades.exit_id(tradeNum)
+                bool stopped = exitId == "Long SL" or exitId == "Short SL"
+                bool maeClosed = strategy.closedtrades.exit_comment(tradeNum) == "首根 MAE 提前离场"
+                array.set(tradeCounts, index, array.get(tradeCounts, index) + 1)
+                array.set(winCounts, index, array.get(winCounts, index) + (profit > 0 ? 1 : 0))
+                array.set(stopCounts, index, array.get(stopCounts, index) + (stopped ? 1 : 0))
+                array.set(maeCounts, index, array.get(maeCounts, index) + (maeClosed ? 1 : 0))
+                array.set(netProfits, index, array.get(netProfits, index) + profit)
+    processedTrades := strategy.closedtrades
+
+formatRate(int count, int total) =>
+    total > 0 ? str.tostring(100.0 * count / total, "0.0") + "%" : "—"
+
+formatMoney(float value) =>
+    str.tostring(value, "#,##0.00")
+
+drawStatsRow(table panel, int row, string groupName, string side, int count, int wins, int stops, int maeCloses, float net, color rowBg) =>
+    color fg = chart.fg_color
+    color pnlColor = net > 0 ? color.rgb(24, 163, 120) : net < 0 ? color.rgb(230, 90, 90) : fg
+    table.cell(panel, 0, row, groupName, text_color = fg, bgcolor = rowBg, text_halign = text.align_left, text_size = size.small)
+    table.cell(panel, 1, row, side, text_color = fg, bgcolor = rowBg, text_size = size.small)
+    table.cell(panel, 2, row, str.tostring(count), text_color = fg, bgcolor = rowBg, text_size = size.small)
+    table.cell(panel, 3, row, formatRate(wins, count), text_color = fg, bgcolor = rowBg, text_size = size.small)
+    table.cell(panel, 4, row, count > 0 ? formatMoney(net) : "—", text_color = pnlColor, bgcolor = rowBg, text_size = size.small)
+    table.cell(panel, 5, row, count > 0 ? formatMoney(net / count) : "—", text_color = pnlColor, bgcolor = rowBg, text_size = size.small)
+    table.cell(panel, 6, row, formatRate(stops, count), text_color = fg, bgcolor = rowBg, text_size = size.small)
+    table.cell(panel, 7, row, formatRate(maeCloses, count), text_color = fg, bgcolor = rowBg, text_size = size.small)
+
+var table statsPanel = table.new(position.top_right, 8, statRows + 3, frame_color = color.new(chart.fg_color, 70), frame_width = 1)
+var array<string> headers = array.from("入场类型", "方向", "平仓笔数", "胜率", "净盈亏", "单笔净盈亏", "结构止损率", "MAE 退出率")
+
+if barstate.isfirst
+    table.merge_cells(statsPanel, 0, 0, 7, 0)
+
+if (barstate.islastconfirmedhistory or barstate.islast) and showStats
+    color titleBg = color.rgb(40, 52, 68)
+    string filterStatus = requireEMA144 ? "开启" : "关闭"
+    string hourStatus = useHourFilter ? "1H EMA" + str.tostring(hourEmaLength) + (na(hourSlope) or hourSlope == 0 ? " 无方向" : hourSlope > 0 ? " ↑" : " ↓") : "1H 过滤关闭"
+    string maeStatus = useMaeExit ? "MAE " + str.tostring(maeThreshold, "0.00") + "R" : "MAE 关闭"
+    table.cell(statsPanel, 0, 0, "已平仓分组统计 · 收复 EMA144：" + filterStatus + " · " + hourStatus + " · " + maeStatus + " · " + strategy.account_currency, text_color = color.white, bgcolor = titleBg, text_size = size.small)
+    for column = 0 to array.size(headers) - 1
+        table.cell(statsPanel, column, 1, array.get(headers, column), text_color = color.white, bgcolor = titleBg, text_size = size.small)
+    for group = 0 to array.size(groupNames) - 1
+        color rowBg = group % 2 == 0 ? chart.bg_color : color.new(chart.fg_color, 93)
+        for side = 0 to 1
+            int index = group * 2 + side
+            drawStatsRow(statsPanel, index + 2, array.get(groupNames, group), side == 0 ? "多" : "空", array.get(tradeCounts, index), array.get(winCounts, index), array.get(stopCounts, index), array.get(maeCounts, index), array.get(netProfits, index), rowBg)
+    drawStatsRow(statsPanel, statRows + 2, "合计", "全部", array.sum(tradeCounts), array.sum(winCounts), array.sum(stopCounts), array.sum(maeCounts), array.sum(netProfits), color.new(chart.fg_color, 85))

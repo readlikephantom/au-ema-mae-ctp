@@ -1,0 +1,14 @@
+**/runs/
+**/vendor/
+**/continuous/
+**/__pycache__/
+*.pyc
+*.local.json
+*credentials*
+ctp.example.json
+.env*
+*.pem
+*.key
+.DS_Store
+wondertrader-local/
+wtpy-local-venv/
