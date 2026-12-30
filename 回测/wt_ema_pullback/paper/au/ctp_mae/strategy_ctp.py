@@ -71,9 +71,67 @@ class Session:
         self.completed = set()
         self.stopping = self.force = self.ready = False
         self.last_quote_time = None
+        self.last_end = plan["warmup_through"]
+        self.alarm = ""
+        self.feed_stale = False
+        self.boundary_closed = None
+        carry = plan.get("recovery")
+        if carry:
+            self.model.position = dict(carry["position"])
+            if "first_adverse" not in self.model.position:
+                self.alert("成交首根记录未完成，请人工核对，禁止新增仓位")
+                self.stopping=True
+            self.exit_reason = carry["exit_reason"]
+            if self.last_end == carry["last_end"]:
+                self.model.entries = carry["entries"]
+                self.model.trend = carry["trend"]
+                self.model.locked = carry["locked"]
+            elif self.last_end < carry["last_end"]:
+                self.alert("重启缺少当日K线，暂停新仓，请核对持仓")
+                self.stopping = True
+                self.last_end = carry["last_end"]
+            else:
+                # Missed close(s) require human reconciliation, never infer a fill.
+                self.alert("跨日缺失收盘记录，暂停新仓，请人工核对原仓")
+                self.stopping = True
         self.ticks = self.closed = self.count = 0
         self.wait_until = None
         self.log("started", symbol=self.symbol, orders_enabled=armed, strategy=STRATEGY_ID)
+
+    def alert(self, message):
+        if self.alarm != message:
+            self.alarm = message
+            print("\a风控告警",message,flush=True)
+
+    def finish_boundary(self, now):
+        # No following quote at a session break. Confirm the bar exactly once.
+        i = self.bars.current
+        if i is None or i == self.boundary_closed:
+            return
+        start,end,day,bucket = self.bars.plan[i]
+        if i+1<len(self.bars.plan) and self.bars.plan[i+1][0]==end:
+            return
+        if now < boundary(end):
+            return
+        self.boundary_closed = i
+        self.pending = None
+        if self.bars.prices and not self.bars.first:
+            self.on_close(Bar(start,end,day,bucket,self.symbol,1,False,True,
+                              self.bars.gap,False,*self.bars.prices),False)
+        if self.model.position or self.order:
+            self.alert("休市持仓或挂单，请核对。待退出将在可交易时尝试。")
+        self.save()
+
+    def on_close(self, bar, allow):
+        self.closed += 1
+        self.last_end = bar.end
+        result = self.model.close_bar(bar,allow)
+        if isinstance(result,dict):
+            self.pending = result
+            self.log("signal", **result)
+        elif result:
+            self.exit_reason = self.exit_reason or result
+        self.log("bar",end=bar.end,close=bar.close,levels=self.model.levels)
 
     def log(self, kind, **values):
         record = dict(kind=kind, at=datetime.now(SHANGHAI).isoformat(), **values)
@@ -93,7 +151,7 @@ class Session:
             if risk_ticks:
                 first_mae = adverse / risk_ticks
         ctp.write_json(tmp, dict(at=time.time(),tick=self.last_quote_time,armed=self.armed,
-                                status="online" if self.ready else "starting",first_mae=first_mae,
+                                last_end=self.last_end,alarm=self.alarm,status="online" if self.ready else "starting",first_mae=first_mae,
                                 position=self.model.position, order=self.order, pending=self.pending,
                                 risk=self.risk.snapshot(), exit_reason=self.exit_reason,
                                 entries=self.model.entries, trend=self.model.trend, locked=self.model.locked,
@@ -113,9 +171,7 @@ class Session:
             return False
         if not side:
             return flat(rows)
-        return all(rows[key].get("prevol") == 0 and rows[key].get("newvol") == int(side == d)
-                   and (side != d or rows[key].get("newavail") == 1)
-                   for key,d in (("long",1),("short",-1)))
+        return recovery.matches(rows,side,self.risk.overnight)
 
     def send(self, q, signal_data=None):
         if not self.armed or self.order:
@@ -125,7 +181,15 @@ class Session:
         side = signal_data["side"] if entry else -p["side"]
         price = price_tick((q.ask if side == 1 else q.bid) +
                            side*self.cfg["price_pad_ticks"]*self.cfg["tick"], self.cfg["tick"])
+        bounds = getattr(self,"limits",{})
+        bound = bounds.get("upper" if side==1 else "lower")
+        if bound:
+            price = min(price,bound) if side==1 else max(price,bound)
         if entry:
+            chase = round(side*(price-signal_data["trigger"])/self.cfg["tick"])
+            if chase > self.cfg.get("max_chase_ticks",5):
+                self.log("blocked",reason="入场限价偏离触发价过大")
+                return
             reason = self.risk.check(price, signal_data["stop"], side)
             if reason and self.risk.cfg["enforce"]:
                 self.log("blocked", reason=reason)
@@ -189,11 +253,12 @@ class Session:
         self.wait_until = time.monotonic()+10
         if o["signal"]:
             self.model.opened(o["signal"], price, self.bars.plan[o["bar"]][0])
-            self.model.position.update(entry_at=datetime.now(SHANGHAI).isoformat(), entry_id=oid)
+            self.model.position.update(entry_day=self.plan["intervals"][o["bar"]][2],entry_at=datetime.now(SHANGHAI).isoformat(), entry_id=oid)
             if o["bar"] != self.bars.current or self.model.mark(price):
                 self.exit_reason = "late_or_invalid_fill"
         else:
             self.model.position = self.exit_reason = None
+            self.alarm = ""
             gross = round(old["side"]*(price-old["entry_price"])*self.cfg["multiplier"],2)
             with (self.out/"trades.jsonl").open("a") as f:
                 print(json.dumps(dict(**old, exit_price=price, reason=o["reason"], gross=gross,
@@ -202,8 +267,8 @@ class Session:
         self.log("fill", order_id=oid, size=1, buy=o["buy"], price=price, reason=o["reason"])
 
     def tick(self, tick, snapshot):
-        book = ctp.quote_sample(tick)
-        if not self.context or not book or book["total_volume"] is None or not 0 < tick["price"] < 1e6:
+        book = ctp.quote_sample(tick, monitor=True)
+        if not self.context or not book or not isinstance(book["total_volume"],(int,float)) or not 0 <= book["total_volume"] < 1e12 or not 0 < tick["price"] < 1e6:
             return
         stamp = datetime.fromisoformat(book["quote_time"])
         if not -2 <= (datetime.now(SHANGHAI)-stamp).total_seconds() <= 5:
@@ -214,11 +279,23 @@ class Session:
                   book["bid_size"], book["ask_size"], book["total_volume"])
         if not self.bars.accepts(q):
             return
+        if self.boundary_closed is not None and stamp < boundary(self.bars.plan[self.boundary_closed][1]):
+            return
+        self.limits = {k:v for k in ("upper","lower") if isinstance((v:=tick.get(k+"_limit")),(float,int)) and 0<v<1e6}
+        interrupted = self.feed_stale
+        self.feed_stale = False
+        if interrupted:
+            self.pending = None
         if not self.ready:
             if not self.aligned(snapshot):
+                if self.model.position:
+                    self.exit_reason = self.model.mark(q.last) or self.exit_reason
+                    self.alert("原仓核对中，本地平仓尚不可用")
                 return
             self.ready = True
             self.log("connected", symbol=self.symbol)
+        if q.executable and not self.stopping and not self.exit_reason:
+            self.alarm = ""
         self.last_quote_time = stamp.timestamp()
         self.ticks += 1
         traded = self.bars.last_volume is not None and q.volume > self.bars.last_volume
@@ -226,22 +303,25 @@ class Session:
         closed = self.bars.update(q)
         if prior != self.bars.current:
             self.pending = None
-        if closed:
-            self.closed += 1
-            result = self.model.close_bar(closed, not self.order and not self.stopping and not self.bars.gap)
-            self.log("bar", end=closed.end, close=closed.close, levels=self.model.levels)
-            if isinstance(result, dict):
-                self.pending = result
-                self.log("signal", **result)
-            elif result:
-                self.exit_reason = self.exit_reason or result
+        if closed and prior != self.boundary_closed:
+            contiguous = self.bars.plan[self.bars.current][0] == closed.end
+            self.on_close(closed, contiguous and not interrupted and not self.order and not self.stopping and not self.bars.gap)
         p = self.model.position
-        if p and traded:
+        if p and (traded or (self.ticks == 1 and p.get("entry_day"))):
+            old = p["adverse"]
             self.exit_reason = self.model.mark(q.last) or self.exit_reason
+            if self.exit_reason or ("first_adverse" not in p and p["adverse"] != old):
+                self.save()
+        if not q.executable:
+            self.alert("单边或无盘口，暂停开仓，检查退出状态")
+            self.pending = None
+            self.save()
         trip = self.risk.trip
         self.risk.update(p, q.bid if p and p["side"] == 1 else q.ask)
         if not trip and self.risk.trip:
             self.log("risk_trip", reason=self.risk.trip)
+        if self.order and self.order.get("signal") and not q.executable and "cancel" not in self.order:
+            self.order["submitted"] = 0
         if self.order or not self.armed:
             return
         if not self.aligned(snapshot):
@@ -250,9 +330,21 @@ class Session:
             raise ValueError("本地与柜台仓位或委托不一致，请人工接管")
         self.wait_until = None
         if self.exit_reason:
+            if not p or not (q.bid if p["side"]==1 else q.ask):
+                self.alert("退出待执行，缺少对手方报价")
+                self.save()
+                return
             self.send(q)
         elif self.pending and traded and not self.stopping and self.pending["side"]*(q.last-self.pending["trigger"]) >= 0:
             intent, self.pending = self.pending, None
+            i = self.bars.current
+            grid = self.bars.plan
+            if i+1 == len(grid) or grid[i][1] != grid[i+1][0]:
+                self.log("blocked", reason="休市前最后一根禁止入场")
+                return
+            if round((q.ask-q.bid)/self.cfg["tick"]) > self.cfg.get("max_spread_ticks", 4):
+                self.log("blocked",reason="价差超限")
+                return
             self.send(q, intent)
 
     def run(self, queue, snapshot, check):
@@ -272,6 +364,12 @@ class Session:
             elif action and self.armed:
                 self.report(action, *args)
             self.service()
+            if queue.empty():
+                self.finish_boundary(datetime.now(SHANGHAI))
+            if self.ready and time.time()-self.last_quote_time>10 and self.boundary_closed!=self.bars.current:
+                self.pending = None
+                self.feed_stale = True
+                self.alert("行情超过10秒未更新，信号取消，请人工核对保护状态")
             if time.monotonic()-pulse >= 2:
                 self.save()
                 pulse=time.monotonic()
@@ -307,9 +405,11 @@ def main():
     if mode != "check" and not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise ValueError("必须从终端手动启动")
 
-    if mode not in ("observe","check","interactive") or plan["launch_mode"] != mode or carry or plan["strategy_id"] != STRATEGY_ID:
-        raise ValueError("仅支持空仓启动新版 MAE 仿真")
+    if mode not in ("observe","check","interactive") or plan["launch_mode"] != mode or plan["strategy_id"] != STRATEGY_ID:
+        raise ValueError("启动模式或版本错误")
     print(f"SimNow V3-A {day} {raw} 5分钟双向，每次1手。停止程序后本地保护失效，未平仓需人工接管。")
+    if carry:
+        print("授权后接管",raw,carry["position"],"待退出",carry["exit_reason"],flush=True)
     armed = False
     if mode == "interactive":
         expected = f"SIM {raw}"
@@ -320,11 +420,11 @@ def main():
     print("已授权 SimNow 仿真委托" if armed else "仅观察，禁止委托。", flush=True)
     _, (base, engine_type, engine_class) = ctp.inspect_local(settings["trade_sdk"], settings["market_sdk"])
     result = broker_orders.invoke([sys.executable, str(ROOT/"broker_orders.py"), "--verify-auto"],
-                                  proof=dict(day=day, short=None))
+                                  proof=recovery.proof(day,raw,carry))
     ctp.write_json(out/"broker_recheck.json", result)
     if not (result.get("passed") and result.get("position_verified") and result["trading_day"] == day
             and not broker_orders.active_orders(result["orders"])):
-        raise ValueError("柜台未确认空仓无挂单")
+        raise ValueError("柜台持仓或挂单不符")
     folder = Path(tempfile.mkdtemp(prefix="mae-ctp-"))
     os.chdir(folder)
     session = Session(plan, out, armed)
@@ -336,6 +436,7 @@ def main():
     ok = False
     try:
         session.run(queue, snapshot, mode == "check")
+        session.finish_boundary(datetime.now(SHANGHAI))
         ok = session.ready and not (session.model.position or session.order or session.force) and session.aligned(snapshot)
     finally:
         session.save()

@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
+import threading
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -61,11 +63,14 @@ def build_plan(report, settings, out, broker=None, *, mode="interactive"):
     if day > 20261231 or len(days) < 2 or days[-1] != day:
         raise ValueError("交易日超出已验证日历。")
     account = recovery.account_key(settings)
-    if (not recovery.flat(report["au_positions"]) or report.get("pending_volume") != 0
+    if (report.get("pending_volume") != 0
             or not broker or not broker.get("passed") or broker["trading_day"] != day
             or broker_orders.active_orders(broker["orders"])):
-        raise ValueError("只允许沪金空仓、无挂单启动，不能接管其他策略的仓位。")
-    carry = None
+        raise ValueError("柜台或委托状态异常，暂停启动。")
+    carry = recovery.checkpoint(RUNS,account,symbol,day,report["au_positions"],STRATEGY_ID)
+    if carry:
+        print("待核对原仓", symbol, carry["position"]["side"], carry["position"]["entry_price"],
+              "保护在重新授权并收到有效行情后恢复。", flush=True)
     if settings["contract"] == "auto":
         path = preflight.catalog_path(RUNS, settings)
         catalog = preflight.cached_catalog(path, datetime.now(preflight.SHANGHAI), {})
@@ -81,6 +86,9 @@ def build_plan(report, settings, out, broker=None, *, mode="interactive"):
         raise ValueError("最近 25 个完整交易日存在缺口，已停止启动。")
     plan.update(strategy_id=STRATEGY_ID, launch_mode=mode, instrument=catalog[raw], trading_day=day, account_key=account, recovery=carry)
     limits = risk_manager.validate(json.loads((HERE / "risk_limits.json").read_text()))
+    execution = risk_manager.execution_limits(json.loads((HERE/"execution_limits.json").read_text()))
+    plan["settings"].update(execution)
+    print("仿真执行预算",execution,flush=True)
     plan["risk_limits"] = limits
     plan["risk_seed"] = risk_manager.restore(RUNS, plan)
     print("仿真风控参数", limits, "已触发", plan["risk_seed"].get("trip") or "无", flush=True)
@@ -137,7 +145,29 @@ def main():
     print(f"柜台返回沪金当日委托 {len(broker['orders'])} 笔，有效挂单 "
           f"{len(broker_orders.active_orders(broker['orders']))} 笔。", flush=True)
     build_plan(data, settings, out, broker, mode=mode)
-    os.execvp("bash", [*runner, "strategy", str(CONFIG), str(out), mode])
+    # Only monitor the worker from the host. Never restart or authorize orders.
+    done = threading.Event()
+    def watchdog():
+        start = time.time()
+        while not done.wait(5):
+            try:
+                state = json.loads((out/"health.json").read_text())
+                stale = time.time()-state["at"]>10
+            except (OSError,ValueError,KeyError):
+                stale = time.time()-start>90
+            if stale:
+                print("\a仿真心跳异常，请立即核对持仓及委托，本地保护可能失效。", flush=True)
+    threading.Thread(target=watchdog,daemon=True).start()
+    worker = subprocess.Popen([*runner,"strategy",str(CONFIG),str(out),mode])
+    while True:
+        try:
+            status = worker.wait()
+            break
+        except KeyboardInterrupt:
+            continue  # Foreground docker client also receives SIGINT.
+    done.set()
+    if status:
+        sys.exit("\a策略异常或留仓结束。请核对柜台，本地保护已停止。")
 
 
 if __name__ == "__main__":

@@ -213,7 +213,7 @@ function safety(fresh,offline=false){
  const stopped=s.ended||s.halted||s.disconnected;
  let trade=offline?'服务不可用':s.restart_chart?'旧记录':s.disconnected?'已断线':stopped?'已停止':
    !recent?'心跳未确认':({retry:'断线重连中',checking:'正在核对',online:'在线',starting:'连接中',halted:'已停止'})[h.status]||'待核对';
- const active=trade==='在线'&&tick&&h.armed&&s.events?.[0]?.orders_enabled&&s.side&&h.side;
+ const active=!h.alarm&&!h.exit_reason&&trade==='在线'&&tick&&h.armed&&s.events?.[0]?.orders_enabled&&s.side&&h.side;
  const guard=active?'监控中':stopped?'已停止':trade!=='在线'?'未确认':!h.armed?'仅观察':!tick?'策略报价超时':!s.side&&!h.side?'空仓待命':'核对中';
  let warning=offline?'图表服务不可用，无法确认交易连接和本地止损。':
    s.restart_chart?'当前是旧记录，请重新启动行情图。':
@@ -221,6 +221,8 @@ function safety(fresh,offline=false){
    !recent?'未收到有效策略心跳，无法确认本地止损，请查看策略终端。':
    trade!=='在线'?(h.reason||'交易状态正在核对，保护尚未确认。'):
    !tick?'策略行情中断或休市，本地止损无法根据新报价触发。':
+   h.exit_reason?'已有退出请求，请确认平仓成交。'+(h.alarm||''):
+   h.alarm?h.alarm:
    s.side&&!active?'持仓未确认启用本地止损，请核对策略终端。':'';
  for(const [id,label,ok] of [['marketHealth',fresh?'在线':'无新报价',fresh],['trader',trade,trade==='在线'],['protection',guard,active]]){
    set(id,label);$(id).className=ok?'ok':warning?'bad':'';

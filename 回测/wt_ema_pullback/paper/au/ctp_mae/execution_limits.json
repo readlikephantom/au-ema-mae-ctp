@@ -1,0 +1,7 @@
+{
+  "fee_bps": 1.0,
+  "max_spread_ticks": 4,
+  "max_chase_ticks": 5,
+  "gap_reserve_ticks": 50,
+  "slippage_ticks": 2
+}

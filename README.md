@@ -4,6 +4,9 @@
 
 ## 当前策略 V3-A
 
+[策略更新日志](CHANGELOG.md) · 2026-12-30 修订 SimNow 执行保护，加入同账户持仓核验恢复、心跳告警、跳空与成本预算、单边盘口处理和休市收盘确认。保留人工授权。下方历史收益仅代表原信号基准，新增限制后的交易表现待验证。
+
+
 TradingView 与 CTP SimNow 使用相同的 5 分钟入场和离场规则。首笔只允许 EMA20，第 2 笔允许 EMA20、EMA60 和 EMA144–169，第 3 笔起跳过归为 EMA60 的整根信号，即使同时满足 EMA20。慢线区仍有最高归类优先级。首根 MAE 达 0.5R 时收盘退出。EMA20 离场激活后，单次反向收破即退出。
 
 - [TradingView V3-A 脚本](ema_pullback_strategy.pine) · [CTP 仿真与行情图](回测/wt_ema_pullback/paper/au/ctp_mae/README.md)
@@ -32,6 +35,6 @@ python3 -m unittest discover -s 回测/wt_ema_pullback/paper/au/ctp_mae -p 'test
 node 回测/wt_ema_pullback/paper/au/ctp_mae/test_chart.js
 ```
 
-仿真依赖原项目的 WonderTrader、Docker、OpenCTP、交易日历、行情数据库和本地私密配置。需要补齐行情时还需原项目的数据管线与 KS_MINIO_ENDPOINT 环境变量。日历只验证到 2026 年末。启动前核对空仓与挂单，程序退出后本地止损失效。禁止将账户配置提交到仓库。
+仿真依赖原项目的 WonderTrader、Docker、OpenCTP、交易日历、行情数据库和本地私密配置。需要补齐行情时还需原项目的数据管线与 KS_MINIO_ENDPOINT 环境变量。日历只验证到 2026 年末。启动前核对仓位与挂单，程序退出后本地止损失效。禁止将账户配置提交到仓库。
 
 [V3-A 复算入口](回测/ema_pullback_au5m/shfe_mae/evaluate_v3a.py) 使用本地连续行情、费用表和 V2 存档。v3a 目录保存最新逐笔交易与评价数据，reentry 的原始 CSV 与逐笔文件保留 V2，两个报告入口指向最新评价与比较。

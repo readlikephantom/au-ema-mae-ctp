@@ -357,13 +357,30 @@ def native_config(folder, settings, contracts):
     return path
 
 
-def quote_sample(tick):
+def quote_sample(tick, *, monitor=False):
     try:
         day = int(tick["trading_date"])
         stamp = datetime.strptime(
             f"{tick['action_date']:08d}{tick['action_time']:09d}", "%Y%m%d%H%M%S%f",
         ).replace(tzinfo=SHANGHAI)
-        bid, ask = tick["bid_price_0"], tick["ask_price_0"]
+        bid, ask = tick.get("bid_price_0",0), tick.get("ask_price_0",0)
+        if monitor:
+            # Keep trade prices even when one side of the book disappears.
+            for key, price in (("bid",bid),("ask",ask)):
+                qty = tick.get(key+"_qty_0")
+                if not (isinstance(price,(float,int)) and 0 < price < 1e6 and
+                        isinstance(qty,(float,int)) and 0 < qty < 1e10):
+                    if key=="bid":
+                        bid=0
+                    else:
+                        ask=0
+            if bid and ask and bid>ask:
+                bid=ask=0
+            if 20000101 <= day <= 20991231:
+                return dict(trading_day=day,quote_time=stamp.isoformat(timespec="milliseconds"),
+                            bid=bid,ask=ask,bid_size=tick["bid_qty_0"] if bid else 0,
+                            ask_size=tick["ask_qty_0"] if ask else 0,total_volume=tick.get("total_volume"))
+            return None
         if (not 20000101 <= day <= 20991231 or not 0 < bid <= ask < 1_000_000
             or not all(math.isfinite(value) and value > 0 for value in (tick["bid_qty_0"], tick["ask_qty_0"]))
             or abs((datetime.now(SHANGHAI) - stamp).total_seconds()) > 30):

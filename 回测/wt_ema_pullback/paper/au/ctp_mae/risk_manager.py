@@ -22,7 +22,9 @@ class RiskManager:
         settings = plan["settings"]
         self.mult = settings["multiplier"]
         self.rate = settings["fee_bps"] / 10000
-        self.pad = settings["tick"] * settings["price_pad_ticks"]
+        self.pad = settings["tick"] * (settings["price_pad_ticks"] +
+                                      settings.get("gap_reserve_ticks",0) +
+                                      settings.get("slippage_ticks",0))
         self.instrument = plan.get("instrument") or {}
         self.previous = plan["warmup"][-1][-1]
         self.overnight = (plan.get("recovery") or {}).get("age") == "pre"
@@ -139,3 +141,11 @@ def restore(root, plan):
         except (OSError, KeyError, TypeError, ValueError, AttributeError, StopIteration, IndexError):
             return dict(seed, trip="历史风控记录异常，需核对")
     return seed
+
+
+def execution_limits(cfg):
+    keys = {"fee_bps","max_spread_ticks","max_chase_ticks","gap_reserve_ticks","slippage_ticks"}
+    if set(cfg)!=keys or any(type(v) not in (int,float) or not math.isfinite(v)
+                            or v<=0 or (k!="fee_bps" and int(v)!=v) for k,v in cfg.items()):
+        raise ValueError("执行风险参数缺失或无效")
+    return cfg

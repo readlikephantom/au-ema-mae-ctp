@@ -176,7 +176,7 @@ class Data:
             s=read_state(self.run/"health.json")
             pos=s.get("position") or {}
             health_source=s
-            health={k:s[k] for k in ("at","status","tick","armed") if k in s}
+            health={k:s[k] for k in ("at","status","tick","armed","alarm","exit_reason") if k in s}
             health["side"]=pos.get("side",0)
             risk = health_source.get("risk")
             if isinstance(risk, dict):

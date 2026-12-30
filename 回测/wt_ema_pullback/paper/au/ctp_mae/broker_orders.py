@@ -141,12 +141,12 @@ def verify_positions(rows, settings, day, proof):
         return
     short = proof["short"]
     if len(lots) != 1:
-        raise ValueError("柜台未确认唯一沪金空单，禁止自动接管。")
+        raise ValueError("柜台未确认唯一沪金持仓，禁止自动接管。")
     row = lots[0]
     if not (row["BrokerID"] == settings["broker_id"] and row["InvestorID"] == settings["user_id"]
             and row["ExchangeID"] == "SHFE" and row["InstrumentID"] == short["instrument"]
             and row["TradingDay"] == str(day) and row["OpenDate"] == str(short["entry_day"])
-            and row["Volume"] == 1 and row["Direction"] == "1" and row["HedgeFlag"] == "1"
+            and row["Volume"] == 1 and row["Direction"] == ("0" if short["side"] == 1 else "1") and row["HedgeFlag"] == "1"
             and abs(row["OpenPrice"] - short["entry_price"]) < 1e-6):
         raise ValueError("柜台持仓明细与策略开仓记录不符，禁止自动接管。")
 
