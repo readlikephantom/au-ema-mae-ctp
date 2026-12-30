@@ -17,7 +17,7 @@ import recovery
 from risk_manager import RiskManager
 import broker_orders
 from recovery import flat
-from mae import Model, STRATEGY_ID
+from mae import Model, STRATEGY_ID, invalid_before_fill
 from feed import BarBuilder, Quote, SHANGHAI, boundary
 from strategy import price_tick, TIMEFRAMES, Bar, check_timeframes
 
@@ -208,6 +208,22 @@ class Session:
         self.order["id"] = ids[0]
         self.save()
 
+    def check_pre_stop(self, price):
+        # Wait for the broker's cancellation acknowledgement. A racing fill
+        # must still be booked, counted and protected.
+        o = self.order
+        signal = o.get("signal") if o else self.pending
+        if not signal or not invalid_before_fill(signal, price):
+            return
+        self.pending = None
+        if o:
+            if o.get("invalidated"):
+                return
+            o["invalidated"] = True
+        self.log("invalidated", reason="pre_stop", price=price, stop=signal["stop"])
+        if o and "cancel" not in o:
+            self.service()
+
     def service(self):
         order = self.order
         if not order:
@@ -217,7 +233,7 @@ class Session:
         if "cancel" in order:
             if now-order["cancel"] >= timeout:
                 raise ValueError("撤单回报超时，请核查柜台")
-        elif now-order["submitted"] >= timeout or (order["signal"] and (
+        elif order.get("invalidated") or now-order["submitted"] >= timeout or (order["signal"] and (
                 self.stopping or self.bars.current != order["bar"] or
                 datetime.now(SHANGHAI) >= boundary(self.bars.plan[order["bar"]][1]))):
             order["cancel"] = now
@@ -254,7 +270,7 @@ class Session:
         if o["signal"]:
             self.model.opened(o["signal"], price, self.bars.plan[o["bar"]][0])
             self.model.position.update(entry_day=self.plan["intervals"][o["bar"]][2],entry_at=datetime.now(SHANGHAI).isoformat(), entry_id=oid)
-            if o["bar"] != self.bars.current or self.model.mark(price):
+            if o.get("invalidated") or o["bar"] != self.bars.current or self.model.mark(price):
                 self.exit_reason = "late_or_invalid_fill"
         else:
             self.model.position = self.exit_reason = None
@@ -307,6 +323,8 @@ class Session:
             contiguous = self.bars.plan[self.bars.current][0] == closed.end
             self.on_close(closed, contiguous and not interrupted and not self.order and not self.stopping and not self.bars.gap)
         p = self.model.position
+        if traded and not p:
+            self.check_pre_stop(q.last)
         if p and (traded or (self.ticks == 1 and p.get("entry_day"))):
             old = p["adverse"]
             self.exit_reason = self.model.mark(q.last) or self.exit_reason

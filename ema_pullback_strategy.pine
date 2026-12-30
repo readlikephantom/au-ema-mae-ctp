@@ -1,5 +1,5 @@
 //@version=6
-strategy("EMA 排列回踩 · V3-A", overlay = true, pyramiding = 0, process_orders_on_close = false)
+strategy("EMA 排列回踩 · V3-A · R13", calc_on_every_tick = true, overlay = true, pyramiding = 0, process_orders_on_close = false)
 
 pivotBars = input.int(3, "摆动点左右确认根数", minval = 1)
 repeatEMA20 = input.bool(true, "第 2 次起允许重复回踩 EMA20", tooltip = "V3-A 默认开启。首次只允许 EMA20。")
@@ -68,14 +68,18 @@ if trend != 0 and trend * (close - e169) < 0
     locked := true
 
 // 信号 K 收盘挂单，下一根收盘撤销未成交的入场单及配套止损。
-if not na(trigger)
+// R13：仅撤未成交的信号。历史需手动开启 On history bar tick；普通 OHLC 收盘计算不能回溯撤单。
+bool invalidBeforeFill = not na(trigger) and positionSide == 0 and not filled and (trigger > protectiveStop ? low <= protectiveStop : high >= protectiveStop)
+if invalidBeforeFill
+    strategy.cancel_all()
+if barstate.isconfirmed and not na(trigger)
     if positionSide == 0
         strategy.cancel_all()
     trigger := na
 
 if positionSide == 0 or filled
     exitArmed := false
-bool emaExit = positionSide != 0 and exitArmed and positionSide * (close - e20) < 0
+bool emaExit = barstate.isconfirmed and positionSide != 0 and exitArmed and positionSide * (close - e20) < 0
 if emaExit
     strategy.close(positionSide == 1 ? "Long" : "Short", comment = "EMA20 收盘离场", immediately = true)
     exitArmed := false
@@ -105,7 +109,7 @@ if maeExit
 plot(entryBarMaeR, "首根 MAE（R）", display = display.data_window)
 
 // 下一笔入场只在策略已确认空仓时挂单。
-if bar_index >= 168 and positionSide == 0 and trend != 0 and not locked and directionAllowed
+if barstate.isconfirmed and bar_index >= 168 and positionSide == 0 and trend != 0 and not locked and directionAllowed
     // 用趋势方向统一表示从趋势一侧回踩（空头为反抽）。
     float extreme = trend == 1 ? low : high
     bool signalBody = trend * (close - open) > 0

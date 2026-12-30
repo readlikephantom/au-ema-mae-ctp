@@ -6,6 +6,10 @@ from math import floor, ceil
 STRATEGY_ID = "au_mae_v3a"
 
 
+def invalid_before_fill(signal, price):
+    return signal["side"] * (price - signal["stop"]) <= 1e-8
+
+
 class Model:
     def __init__(self, tick):
         self.tick = tick

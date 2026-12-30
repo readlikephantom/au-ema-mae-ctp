@@ -96,6 +96,33 @@ class Safety(TestCase):
         self.assertEqual(s.exit_reason,"ema20")
         self.assertEqual(s.last_end,self.grid[2][1])
 
+    def test_pre_stop_both_sides(self):
+        s=self.s
+        s.model.position=None
+        for d in (1,-1):
+            s.pending=intent(d)
+            stop=s.pending["stop"]
+            s.check_pre_stop(stop+d*.02)
+            self.assertIsNotNone(s.pending)
+            s.check_pre_stop(stop)
+            self.assertIsNone(s.pending)
+            s.pending=intent(d)
+            s.check_pre_stop(stop-d*.02)
+            self.assertIsNone(s.pending)
+        self.assertEqual(s.model.entries,1)
+
+    def test_cancel_racing_fill(self):
+        s=self.s
+        s.model.position=None
+        s.bars.current=0
+        s.order=dict(signal=intent(),id=17,reason="entry",buy=True,tag="entry",bar=0,submitted=10**10)
+        s.check_pre_stop(797)
+        s.check_pre_stop(796)
+        s.context.stra_cancel.assert_called_once_with(17)
+        s.report("on_trade",17,True,1,800,"entry")
+        self.assertEqual(s.exit_reason,"late_or_invalid_fill")
+        self.assertIsNotNone(s.model.position)
+
     def test_chase(self):
         from types import SimpleNamespace
         self.s.model.position=None

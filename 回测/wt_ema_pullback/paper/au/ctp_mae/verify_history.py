@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 import pandas as pd
-from strategy_ctp import Bar, Model
+from strategy_ctp import Bar, Model, invalid_before_fill
 base = Path(__file__).resolve().parents[4]/"ema_pullback_au5m"
 sys.path.insert(0, str(base))
 from backtest import intrabar_path
@@ -10,7 +10,7 @@ from backtest import intrabar_path
 def verify():
     source = base/"shfe_mae"
     bars = pd.read_parquet(source/"data/continuous/au.parquet")
-    expected = pd.read_csv(Path(__file__).with_name("au_v3a_trades.csv"))
+    expected = pd.read_csv(source/"v3a/chase/au_R13_trades.csv")
     prior = pending = None
     actual = []
     for r in bars.itertuples():
@@ -23,6 +23,8 @@ def verify():
                 model = Model(.02)
         path = intrabar_path(r.open,r.high,r.low,r.close)
         for i, price in enumerate(path):
+            if pending and invalid_before_fill(pending, price):
+                pending = None
             if pending and pending["side"]*(price-pending["trigger"]) >= -1e-8:
                 d = pending["side"]
                 fill = round((price if not i else pending["trigger"]) + d*.02, 2)

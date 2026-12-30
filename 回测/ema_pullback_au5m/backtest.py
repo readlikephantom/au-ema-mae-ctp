@@ -96,13 +96,15 @@ def intrabar_path(o, h, l, c, reverse_path=False):
     return [o, h, l, c] if high_first else [o, l, h, c]
 
 
-def entry_and_stop(order, o, h, l, c, reverse_path=False):
+def entry_and_stop(order, o, h, l, c, reverse_path=False, invalidate=False):
     """Default TradingView-style OHLC path; return raw entry and subsequent stop."""
     if order.side * (o - order.trigger) >= -1e-8:
         return o, stop_fill(order.side, order.stop, o, h, l)
     path = intrabar_path(o, h, l, c, reverse_path)
     entry = None
-    for end in path[1:]:
+    for end in path:
+        if invalidate and entry is None and order.side*(end-order.stop) <= 1e-8:
+            return None, None
         if entry is None and order.side * (end - order.trigger) >= -1e-8:
             entry = order.trigger
         elif entry is not None and order.side * (end - order.stop) <= 1e-8:
@@ -113,7 +115,7 @@ def entry_and_stop(order, o, h, l, c, reverse_path=False):
 def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
            reverse_path=False, *, tick=TICK, multiplier=MULTIPLIER, fee_schedule=None,
            recovered_quotes=None, repeat_ema20=False, second_band=False,
-           entry_filter=None, confirm_ema_exit=None):
+           entry_filter=None, confirm_ema_exit=None, invalidate=False, fill_filter=None):
     """Keep the original stage restrictions for historical studies unless opted in."""
     trades = []
     curve = []
@@ -177,8 +179,9 @@ def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
                 close_position(price, bar.end, bar.day, "stop")
         elif pending is not None:
             raw_entry, raw_stop = entry_and_stop(pending, bar.open, bar.high, bar.low,
-                                                bar.close, reverse_path)
-            if raw_entry is not None:
+                                                bar.close, reverse_path, invalidate)
+            if raw_entry is not None and (fill_filter is None or fill_filter(
+                    pending, bar, round(raw_entry+pending.side*slip,2))):
                 pos = Position(pending, round(raw_entry + pending.side * slip, 2),
                                bar.start, bar.day, bar.contract)
                 filled = True

@@ -2,20 +2,26 @@
 
 这个仓库保存沪金 5 分钟多空策略的 CTP SimNow 仿真代码、只读行情图、评价工作簿及上期所 18 品种回测。研究快照截至 2026-12-28。仿真与实盘成交尚未验证。
 
-## 当前策略 V3-A
+## 当前策略 V3-A R13
 
 [交易策略版本日志 · R08–R16](交易策略版本日志.md) 包含风险状态、研究证据、验收条件及下一版记录模板。
 
 [策略更新日志](CHANGELOG.md) · 2026-12-30 修订 SimNow 执行保护，加入同账户持仓核验恢复、心跳告警、跳空与成本预算、单边盘口处理和休市收盘确认。保留人工授权。下方历史收益仅代表原信号基准，新增限制后的交易表现待验证。
 
 
-TradingView 与 CTP SimNow 使用相同的 5 分钟入场和离场规则。首笔只允许 EMA20，第 2 笔允许 EMA20、EMA60 和 EMA144–169，第 3 笔起跳过归为 EMA60 的整根信号，即使同时满足 EMA20。慢线区仍有最高归类优先级。首根 MAE 达 0.5R 时收盘退出。EMA20 离场激活后，单次反向收破即退出。
+R13 增加盘中信号失效规则。多头成交前触及或跌破计划结构止损，空头成交前触及或升破该价，撤销原信号。已报单时申请撤单，发生竞态成交时记录真实成交并尝试保护退出。追价研究比较 0.1R、0.25R、0.5R，三个比例均仅用于研究。CTP 当前上限为 5 tick。
+
+- [18 品种追价研究报告](回测/ema_pullback_au5m/shfe_mae/v3a/chase/研究报告.md) · [逐品种对照](回测/ema_pullback_au5m/shfe_mae/v3a/chase/comparison.csv) · [R13 沪金逐笔成交](回测/ema_pullback_au5m/shfe_mae/v3a/chase/au_R13_trades.csv)
+
+5 分钟信号规则如下。首笔只允许 EMA20，第 2 笔允许 EMA20、EMA60 和 EMA144–169，第 3 笔起跳过归为 EMA60 的整根信号，即使同时满足 EMA20。慢线区仍有最高归类优先级。首根 MAE 达 0.5R 时收盘退出。EMA20 离场激活后，单次反向收破即退出。
 
 - [TradingView V3-A 脚本](ema_pullback_strategy.pine) · [CTP 仿真与行情图](回测/wt_ema_pullback/paper/au/ctp_mae/README.md)
 - [V3-A 策略评价](回测/ema_pullback_au5m/shfe_mae/reentry/新版策略评价.md) · [V3-A 与 V2 对比](回测/ema_pullback_au5m/shfe_mae/reentry/回测对比.md)
 - [评价体系工作簿](机器学习与交易策略评价体系.xlsx) · [沪金 V3-A 逐笔交易](回测/ema_pullback_au5m/shfe_mae/v3a/au_trades.csv) · [分品种指标](回测/ema_pullback_au5m/shfe_mae/v3a/comparison.csv)
 
 ## 历史回测
+
+R13 沪金信号回放共 1,750 笔，净收益 384,790 元，年化 10.02%，最大回撤 7.68%。沿用归档手续费和单边 1 tick 滑点，仿真新增开仓限制未纳入该基准。下表及策略评价保留此前 V2 与原始 V3-A 的历史对照。
 
 | 范围 | 版本 | 净利润（元） | 年化 | 最大回撤率 | 夏普 | 卡玛 | PF |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -26,7 +32,7 @@ TradingView 与 CTP SimNow 使用相同的 5 分钟入场和离场规则。首�
 
 沪金样本为 2021-01-05 至 2026-12-28，每品种本金 50 万元、固定 1 手、单边滑点 1 tick。V3-A 沪金在历史样本上达到风险收益门槛，组合成本后期望仍为负。样本外和仿真验证待完成。
 
-TradingView 使用 Pine Script v6，建议加载标准 5 分钟 K 线。复核基准时保留两项入场开关开启、1 小时过滤和强制收复 EMA144 关闭、首根 MAE 为 0.5R。图表交易属性按品种设置本金、手数、手续费和滑点。仓库表格来自本地 Python 回放，平台数据和成交假设会影响结果。
+TradingView 使用 Pine Script v6，建议加载标准 5 分钟 K 线。R13 撤单判断依赖盘中计算。历史盘中复核需开启 **On history bar tick**，可用性取决于套餐。本地回放使用 OHLC 路径推断，TradingView 在线编译和 SimNow 委托仍待验证。复核基准时保留两项入场开关开启、1 小时过滤和强制收复 EMA144 关闭、首根 MAE 为 0.5R。图表交易属性按品种设置本金、手数、手续费和滑点。仓库表格来自本地 Python 回放，平台数据和成交假设会影响结果。
 
 ## 环境与边界
 
@@ -40,3 +46,7 @@ node 回测/wt_ema_pullback/paper/au/ctp_mae/test_chart.js
 仿真依赖原项目的 WonderTrader、Docker、OpenCTP、交易日历、行情数据库和本地私密配置。需要补齐行情时还需原项目的数据管线与 KS_MINIO_ENDPOINT 环境变量。日历只验证到 2026 年末。启动前核对仓位与挂单，程序退出后本地止损失效。禁止将账户配置提交到仓库。
 
 [V3-A 复算入口](回测/ema_pullback_au5m/shfe_mae/evaluate_v3a.py) 使用本地连续行情、费用表和 V2 存档。v3a 目录保存最新逐笔交易与评价数据，reentry 的原始 CSV 与逐笔文件保留 V2，两个报告入口指向最新评价与比较。
+
+## 策略发布
+
+每次策略更新都同步研究报告到 GitHub，并更新 README 和策略版本日志。详见[维护约定](AGENTS.md)。
