@@ -56,6 +56,34 @@ class Safety(TestCase):
         self.s.save()
         with self.assertRaises(ValueError):get()
 
+    def test_flat_restart_replays_only_contiguous_bars(self):
+        from dataclasses import astuple
+        m = self.s.model
+        m.position = None
+        for n in range(180):
+            c = 800 + n * .02
+            m.close_bar(st.Bar(n,n+1,1,1,self.plan["symbol"],1,False,True,
+                               False,False,c,c+.04,c-.04,c),False)
+        m.entries, m.locked = 2, True
+        self.s.last_end = m.history[-1].end
+        self.s.save()
+        rows = {k:dict(prevol=0,newvol=0) for k in ("long","short")}
+        carry = st.recovery.checkpoint(self.root,"a",self.plan["symbol"],self.d,rows,st.STRATEGY_ID)
+        bars = [st.Bar(*r,self.plan["symbol"],1,False,True,False,False,804,805,803,804)
+                for r in self.grid]
+        for name,provided,count in (("gap",[bars[0],bars[2]],1),("full",bars,3)):
+            directory = self.root/name
+            directory.mkdir()
+            recovered = st.Session(dict(self.plan,recovery=carry,
+                restart_bars=[list(astuple(b)) for b in provided]),directory,True)
+            import copy
+            baseline = copy.deepcopy(m)
+            for bar in bars[:count]:
+                baseline.close_bar(bar,False)
+            self.assertEqual(vars(recovered.model),vars(baseline))
+            self.assertEqual(recovered.last_end,bars[count-1].end)
+            self.assertIsNone(recovered.pending)
+
     def test_broker(self):
         for side in [1,-1]:
             row=dict(BrokerID='b',InvestorID='u',ExchangeID='SHFE',InstrumentID='au2702',

@@ -68,7 +68,7 @@ def build_plan(report, settings, out, broker=None, *, mode="interactive"):
             or broker_orders.active_orders(broker["orders"])):
         raise ValueError("柜台或委托状态异常，暂停启动。")
     carry = recovery.checkpoint(RUNS,account,symbol,day,report["au_positions"],STRATEGY_ID)
-    if carry:
+    if carry and carry["position"]:
         print("待核对原仓", symbol, carry["position"]["side"], carry["position"]["entry_price"],
               "保护在重新授权并收到有效行情后恢复。", flush=True)
     if settings["contract"] == "auto":
@@ -85,6 +85,25 @@ def build_plan(report, settings, out, broker=None, *, mode="interactive"):
     if plan["warmup"][-1][2] != days[-2] or set(days[-26:-1]).intersection(plan["warmup_skipped_days"]):
         raise ValueError("最近 25 个完整交易日存在缺口，已停止启动。")
     plan.update(strategy_id=STRATEGY_ID, launch_mode=mode, instrument=catalog[raw], trading_day=day, account_key=account, recovery=carry)
+    if carry and carry.get("model_v1"):
+        import lmdb
+        from market import signal_layout, read_product
+        now = int(datetime.now(preflight.SHANGHAI).strftime("%Y%m%d%H%M"))
+        missing = [(s,e,b,c) for s,e,b,c in signal_layout("au",day)
+                   if carry["last_end"] < e <= now]
+        plan["restart_bars"] = []
+        if missing:
+            with lmdb.open(str(args.database),readonly=True,lock=False,readahead=False) as env:
+                prices = read_product(env,"au",[(raw,day,day)],day,day)[day][raw]
+            if any(c not in prices for _,_,_,c in missing):
+                try:
+                    prices.update(supplemental_bars(day,raw))
+                except ValueError:
+                    pass
+            for s,e,b,c in missing:
+                if c not in prices:
+                    break
+                plan["restart_bars"].append([s,e,day,b,symbol,1,False,False,False,False,*prices[c][:4]])
     limits = risk_manager.validate(json.loads((HERE / "risk_limits.json").read_text()))
     execution = risk_manager.execution_limits(json.loads((HERE/"execution_limits.json").read_text()))
     plan["settings"].update(execution)

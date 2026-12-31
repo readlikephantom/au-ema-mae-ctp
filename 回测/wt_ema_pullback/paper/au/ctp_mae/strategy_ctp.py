@@ -1,4 +1,6 @@
 """Single-session EMA runner for the configured SimNow route. Explicit launch modes only."""
+from dataclasses import astuple
+from math import isfinite
 from datetime import datetime
 import json
 import os
@@ -76,7 +78,46 @@ class Session:
         self.feed_stale = False
         self.boundary_closed = None
         carry = plan.get("recovery")
-        if carry:
+        self.resume_grid = None
+        self.partial = None
+        if carry and carry.get("model_v1"):
+            saved = carry["model_v1"]
+            m = self.model
+            m.levels = {n:saved["levels"][str(n)] for n in (20,60,144,169)}
+            m.history.clear()
+            m.history.extend(Bar(*r) for r in saved["history"])
+            m.pivot = {n:saved["pivot"][str(n)] for n in (1,-1)}
+            m.age, m.trend, m.entries, m.locked = (saved[k] for k in ("age","trend","entries","locked"))
+            m.position = dict(carry["position"]) if carry["position"] else None
+            self.exit_reason = carry["exit_reason"]
+            self.last_end = carry["last_end"]
+            if not m.history or m.history[-1].end != self.last_end:
+                raise ValueError("恢复快照与收盘水位不一致")
+            grid = [r for r in plan["intervals"] if r[1] > self.last_end]
+            if plan["intervals"][0][0] > self.last_end and self.last_end < plan["warmup"][0][0]:
+                raise ValueError("恢复点早于可验证日历")
+            source = {r[1]:r for r in plan["warmup"] + plan.get("restart_bars",[])}
+            for start,end,day,bucket in grid:
+                if end not in source:
+                    break
+                bar = Bar(*source[end])
+                if ((bar.start,bar.day,bar.bucket,bar.contract) != (start,day,bucket,self.symbol)
+                        or not all(isfinite(v) for v in (bar.open,bar.high,bar.low,bar.close))
+                        or not 0 < bar.low <= min(bar.open,bar.close) <= max(bar.open,bar.close) <= bar.high):
+                    raise ValueError("补齐行情无效")
+                if m.position:
+                    if start == m.position["entry_bar"]:
+                        self.exit_reason = self.exit_reason or "restart_unverified_entry_bar"
+                    else:
+                        hit = m.mark(bar.low if m.position["side"] == 1 else bar.high)
+                        self.exit_reason = self.exit_reason or hit
+                outcome = m.close_bar(bar,False)
+                self.exit_reason = self.exit_reason or outcome
+                self.last_end = end
+            self.resume_grid = [r[0] for r in grid if r[1] > self.last_end]
+            self.bars.seed_end = self.last_end
+            self.partial = saved.get("partial")
+        elif carry:
             self.model.position = dict(carry["position"])
             if "first_adverse" not in self.model.position:
                 self.alert("成交首根记录未完成，请人工核对，禁止新增仓位")
@@ -115,7 +156,7 @@ class Session:
             return
         self.boundary_closed = i
         self.pending = None
-        if self.bars.prices and not self.bars.first:
+        if self.resume_grid is None and self.bars.prices and not self.bars.first:
             self.on_close(Bar(start,end,day,bucket,self.symbol,1,False,True,
                               self.bars.gap,False,*self.bars.prices),False)
         if self.model.position or self.order:
@@ -154,9 +195,21 @@ class Session:
                                 last_end=self.last_end,alarm=self.alarm,status="online" if self.ready else "starting",first_mae=first_mae,
                                 position=self.model.position, order=self.order, pending=self.pending,
                                 risk=self.risk.snapshot(), exit_reason=self.exit_reason,
+                                model_v1=dict(partial=self.partial_snapshot(), levels=self.model.levels, pivot=self.model.pivot,
+                                    history=[astuple(b) for b in self.model.history],age=self.model.age,
+                                    trend=self.model.trend,entries=self.model.entries,locked=self.model.locked),
                                 entries=self.model.entries, trend=self.model.trend, locked=self.model.locked,
                                 ticks=self.ticks, bars=self.closed))
         tmp.replace(self.out/"health.json")
+
+    def partial_snapshot(self):
+        b = self.bars
+        if self.resume_grid is not None:
+            return self.partial
+        if b.current is None or b.first or b.plan[b.current][1] <= self.last_end:
+            return None
+        return dict(start=b.plan[b.current][0], volume=b.last_volume, prices=b.prices,
+                    gap=b.gap, stamp=b.last_quote.isoformat())
 
     def stop(self, *_):
         self.force = self.stopping
@@ -315,11 +368,35 @@ class Session:
         self.last_quote_time = stamp.timestamp()
         self.ticks += 1
         traded = self.bars.last_volume is not None and q.volume > self.bars.last_volume
+        if self.resume_grid and self.partial:
+            part = self.partial
+            if (part["start"] == self.resume_grid[0]
+                    and part["start"] == int(stamp.strftime("%Y%m%d%H%M")) // 5 * 5
+                    and stamp >= datetime.fromisoformat(part["stamp"])
+                    and 0 <= q.volume - part["volume"] <= 1):
+                i = self.bars.starts.index(part["start"])
+                self.bars.current = self.bars.last_index = i
+                self.bars.last_quote = datetime.fromisoformat(part["stamp"])
+                self.bars.last_volume = part["volume"]
+                self.bars.prices = part["prices"]
+                self.bars.first, self.bars.gap = False, part["gap"]
+                self.resume_grid = None
+                traded = q.volume > part["volume"]
         prior = self.bars.current
         closed = self.bars.update(q)
         if prior != self.bars.current:
             self.pending = None
-        if closed and prior != self.boundary_closed:
+        if self.resume_grid is not None:
+            current_start = self.bars.plan[self.bars.current][0]
+            expected = self.resume_grid[0] if self.resume_grid else None
+            if prior is None and current_start == expected and stamp == boundary(current_start):
+                self.bars.first = False
+                self.bars.prices = [q.last] * 4
+                self.resume_grid = None
+            else:
+                self.stopping = True
+                self.alert("恢复行情存在缺口，暂停新仓；请补齐已收盘行情后重启")
+        if self.resume_grid is None and closed and prior != self.boundary_closed:
             contiguous = self.bars.plan[self.bars.current][0] == closed.end
             self.on_close(closed, contiguous and not interrupted and not self.order and not self.stopping and not self.bars.gap)
         p = self.model.position
@@ -426,7 +503,7 @@ def main():
     if mode not in ("observe","check","interactive") or plan["launch_mode"] != mode or plan["strategy_id"] != STRATEGY_ID:
         raise ValueError("启动模式或版本错误")
     print(f"SimNow V3-A {day} {raw} 5分钟双向，每次1手。停止程序后本地保护失效，未平仓需人工接管。")
-    if carry:
+    if carry and carry["position"]:
         print("授权后接管",raw,carry["position"],"待退出",carry["exit_reason"],flush=True)
     armed = False
     if mode == "interactive":
