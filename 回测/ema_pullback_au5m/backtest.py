@@ -50,8 +50,8 @@ def confirmed_hour_slope(block, length):
     return hourly_slope.reindex(block.index).ffill()
 
 
-def prepare(hour_ema_length=20, data_path=DATA):
-    bars = pd.read_parquet(data_path)
+def prepare(hour_ema_length=20, data_path=DATA, *, raw_bars=None):
+    bars = pd.read_parquet(data_path) if raw_bars is None else raw_bars.copy()
     assert bars.start.is_monotonic_increasing and bars.start.is_unique
     assert (bars.factor > 0).all()
     assert (bars.high >= bars[["open", "close", "low"]].max(axis=1)).all()
@@ -115,7 +115,8 @@ def entry_and_stop(order, o, h, l, c, reverse_path=False, invalidate=False):
 def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
            reverse_path=False, *, tick=TICK, multiplier=MULTIPLIER, fee_schedule=None,
            recovered_quotes=None, repeat_ema20=False, second_band=False,
-           entry_filter=None, confirm_ema_exit=None, invalidate=False, fill_filter=None):
+           entry_filter=None, confirm_ema_exit=None, invalidate=False, fill_filter=None,
+           execution_bars=None):
     """Keep the original stage restrictions for historical studies unless opted in."""
     trades = []
     curve = []
@@ -173,22 +174,36 @@ def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
             previous = None
 
         filled = False
-        if pos is not None:
-            price = stop_fill(pos.order.side, pos.order.stop, bar.open, bar.high, bar.low)
-            if price is not None:
-                close_position(price, bar.end, bar.day, "stop")
-        elif pending is not None:
-            raw_entry, raw_stop = entry_and_stop(pending, bar.open, bar.high, bar.low,
-                                                bar.close, reverse_path, invalidate)
-            if raw_entry is not None and (fill_filter is None or fill_filter(
-                    pending, bar, round(raw_entry+pending.side*slip,2))):
-                pos = Position(pending, round(raw_entry + pending.side * slip, 2),
-                               bar.start, bar.day, bar.contract)
+        slices = (bar,) if execution_bars is None else execution_bars[bar.start]
+        for child in slices:
+            if pos is not None:
+                price = stop_fill(pos.order.side, pos.order.stop, child.open, child.high, child.low)
+                if price is not None:
+                    close_position(price, child.end, child.day, "stop")
+                    break
+            elif pending is not None:
+                if execution_bars is not None and invalidate and pending.side * (child.open - pending.stop) <= 1e-8:
+                    break
+                raw_entry, raw_stop = entry_and_stop(pending, child.open, child.high, child.low,
+                                                    child.close, reverse_path, invalidate)
+                if raw_entry is None:
+                    adverse = child.low if pending.side == 1 else child.high
+                    if invalidate and pending.side * (adverse - pending.stop) <= 1e-8:
+                        break
+                    continue
+                entry = round(raw_entry + pending.side * slip, 2)
+                if fill_filter is not None and not fill_filter(pending, child, entry):
+                    break
+                pos = Position(pending, entry, child.start, child.day, child.contract)
                 filled = True
-                if pending.group == GROUPS[3]:
+                pending = None
+                if pos.order.group == GROUPS[3]:
                     diagnostics["slow_fills"] += 1
                 if raw_stop is not None:
-                    close_position(raw_stop, bar.end, bar.day, "stop")
+                    close_position(raw_stop, child.end, child.day, "stop")
+                    break
+            else:
+                break
         pending = None
 
         m, b, k, z = bar.ema20, bar.ema60, bar.ema144, bar.ema169
@@ -266,7 +281,11 @@ def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
     if pos is not None:
         close_position(previous.close, previous.end, previous.day, "end")
         curve[-1] = (previous.end, previous.day, cash)
-    trades = pd.DataFrame(trades)
+    trades = pd.DataFrame(trades, columns=[
+        "signal_end", "entry_time", "exit_time", "entry_day", "exit_day", "contract",
+        "side", "group", "stage", "entry", "exit", "signal_hour_slope", "stop",
+        "reason", "gross", "fee", "net", "initial_risk", "r_multiple",
+    ])
     equity = pd.DataFrame(curve, columns=["time", "day", "equity"])
     equity["drawdown"] = np.maximum(0, equity.equity.cummax().clip(lower=0) - equity.equity)
     assert abs(equity.equity.iloc[-1] - trades.net.sum()) < 1e-5
