@@ -155,12 +155,13 @@ def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
         pos = None
 
     for bar in bars.itertuples(index=False):
+        slices = (bar,) if execution_bars is None else execution_bars[bar.start]
         new_segment = previous is not None and bar.segment != previous.segment
         new_contract = previous is not None and bar.contract != previous.contract
         if new_segment or new_contract:
             if pos is not None:
                 if np.isfinite(bar.old_open):
-                    close_position(bar.old_open, bar.start, bar.day, "roll" if new_contract else "data_gap")
+                    close_position(bar.old_open, bar.start, slices[0].day, "roll" if new_contract else "data_gap")
                 else:
                     quote = (recovered_quotes or {}).get((pos.contract, bar.start))
                     if quote is None:
@@ -174,7 +175,6 @@ def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
             previous = None
 
         filled = False
-        slices = (bar,) if execution_bars is None else execution_bars[bar.start]
         for child in slices:
             if pos is not None:
                 price = stop_fill(pos.order.side, pos.order.stop, child.open, child.high, child.low)
@@ -205,6 +205,13 @@ def replay(bars, require_144, slip_ticks, hour_filter=False, early_exit=None,
             else:
                 break
         pending = None
+
+        if not getattr(bar, "confirm_close", True):
+            unrealized = 0.0 if pos is None else (
+                pos.order.side * (bar.close - pos.entry) * multiplier - fee("open", pos.entry))
+            curve.append((bar.end, bar.day, cash + unrealized))
+            previous = bar
+            continue
 
         m, b, k, z = bar.ema20, bar.ema60, bar.ema144, bar.ema169
         trend = 1 if m > b > k > z else -1 if m < b < k < z else 0
