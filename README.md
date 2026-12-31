@@ -52,6 +52,10 @@ TradingView 使用 Pine Script v6，建议加载标准 5 分钟 K 线。R13 撤�
 
 沪金 3 日线成交 6 笔，净亏 19,620 元，周线与 8 日线均无成交。18 品种组合分别成交 78、30 和 3 笔，三个新增周期均净亏损。[研究报告](回测/ema_pullback_au5m/shfe_mae/v3a/timeframes/multi_day/多日周期回测报告.md) · [各品种指标](回测/ema_pullback_au5m/shfe_mae/v3a/timeframes/multi_day/comparison.csv) · [年度结果](回测/ema_pullback_au5m/shfe_mae/v3a/timeframes/multi_day/annual.csv)
 
+### 沪金 V3-A R13 P0 验证
+
+完成沪金 5 分钟的市场状态分组、Walk-Forward 和 48 组 EMA 参数敏感性测试。高波动组贡献 77.8% 的全期净利润。四个测试窗中滚动选参比固定配置多赚 5,340 元，最大回撤率由 7.14% 升至 7.89%。[研究报告](回测/ema_pullback_au5m/shfe_mae/v3a/p0_au/沪金P0验证报告.md) · [EMA 热力图](回测/ema_pullback_au5m/shfe_mae/v3a/p0_au/ema_heatmap.png)
+
 ## 环境与边界
 
 保留原金仕达项目相对目录。源码快照不含账号、密码、柜台日志、第三方 SDK、原始行情、内网数据服务和虚拟环境。单独克隆后可以审阅报告、核对归档数据和运行离线单元测试。Python 3.10+ 与 Node.js 18+ 下运行以下命令。

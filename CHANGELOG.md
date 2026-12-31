@@ -1,5 +1,10 @@
 # 策略更新日志
 
+### v1.3.0 · 沪金 V3-A R13 P0 验证
+
+归档沪金 5 分钟市场状态分组、四个滚动测试窗和 48 组 EMA 参数敏感性结果。[研究报告](回测/ema_pullback_au5m/shfe_mae/v3a/p0_au/沪金P0验证报告.md)
+
+
 ### V3-A R13 的 3 日线、周线和 8 日线回测
 
 沪金 3 日线成交 6 笔，净亏 19,620 元，周线与 8 日线均无成交。18 品种组合分别成交 78、30 和 3 笔，三个新增周期均净亏损。[研究报告](回测/ema_pullback_au5m/shfe_mae/v3a/timeframes/multi_day/多日周期回测报告.md) · [各品种指标](回测/ema_pullback_au5m/shfe_mae/v3a/timeframes/multi_day/comparison.csv) · [年度结果](回测/ema_pullback_au5m/shfe_mae/v3a/timeframes/multi_day/annual.csv)
