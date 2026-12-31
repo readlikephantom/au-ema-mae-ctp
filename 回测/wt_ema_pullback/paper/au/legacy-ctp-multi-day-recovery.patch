@@ -1,0 +1,102 @@
+--- a/回测/wt_ema_pullback/paper/au/ctp/recovery.py
++++ b/回测/wt_ema_pullback/paper/au/ctp/recovery.py
+@@ -90,7 +90,7 @@
+         return
+ 
+ 
+-def find_position(runs, symbol, day, previous_day, positions, account, broker=None):
++def find_position(runs, symbol, day, previous_day, positions, account, broker=None, *, allow_stale=False):
+     active = broker_orders.active_orders(broker["orders"]) if broker is not None else []
+     if broker is not None and (not broker.get("passed") or broker["trading_day"] != day):
+         raise ValueError("柜台委托快照与当前交易日不一致。")
+@@ -105,7 +105,9 @@
+     if active and not frozen:
+         raise ValueError("柜台存在挂单但仓位未冻结，暂停接管。")
+     try:
+-        carry = _match(runs, symbol, day, previous_day, age, account)
++        # The auto runner verifies the original lot with the broker before trading.
++        carry = _match(runs, symbol, day, previous_day, age, account,
++                       allow_stale=allow_stale and broker is not None and not active and not frozen)
+         if frozen:
+             source = runs / carry["source"]
+             state = json.loads((source / "state.json").read_text())
+@@ -121,7 +123,7 @@
+         raise ValueError("上次策略记录不完整，无法核对旧仓，请人工检查。") from exc
+ 
+ 
+-def _match(runs, symbol, day, previous_day, age, account):
++def _match(runs, symbol, day, previous_day, age, account, *, allow_stale=False):
+     # Observer runs never own a position. A newer armed ledger supersedes older ones,
+     # including when it has closed the position and no new entry has been made.
+     for path in sorted(runs.glob("ema_*/events.jsonl"), reverse=True):
+@@ -140,9 +142,12 @@
+         state = json.loads((run / "state.json").read_text())
+         check_timeframes(plan)
+         check_timeframes(started)
++        stale = plan["trading_day"] < previous_day
++        eligible_stale = (stale and allow_stale and age == "pre"
++                          and plan.get("account_key") == account)
+         if (started["orders_enabled"] is not True or
+                 any(row["symbol"] != symbol for row in (started, plan, state)) or
+-                plan["trading_day"] not in (previous_day, day) or
++                (plan["trading_day"] not in (previous_day, day) and not eligible_stale) or
+                 plan.get("account_key", account) != account):
+             raise ValueError("上次策略的账户、合约或交易日不匹配，请人工核对。")
+         pos = state["position"]
+@@ -174,6 +179,8 @@
+         else:
+             verify_fill(events, pos)
+             origin, entry_day = run.name, plan["trading_day"]
++        if stale and (legacy or not entry_day <= plan["trading_day"]):
++            raise ValueError("跨多日接管需要有明确账户标识和可追溯的原始成交。")
+         if not (entry_day == day if age == "new" else entry_day < day):
+             raise ValueError("柜台今昨仓与开仓交易日不符，请人工核对。")
+         return dict(position=pos, age=age, source=run.name, origin=origin, entry_day=entry_day,
+--- a/回测/wt_ema_pullback/paper/au/ctp/launch_strategy.py
++++ b/回测/wt_ema_pullback/paper/au/ctp/launch_strategy.py
+@@ -58,7 +58,8 @@
+     if day > 20261231 or len(days) < 2 or days[-1] != day:
+         raise ValueError("交易日超出已验证日历。")
+     account = recovery.account_key(settings)
+-    carry = recovery.find_position(RUNS, symbol, day, days[-2], report["au_positions"], account, broker=broker)
++    carry = recovery.find_position(RUNS, symbol, day, days[-2], report["au_positions"], account,
++                                   broker=broker, allow_stale=mode == "auto")
+     if mode == "auto":
+         if not broker:
+             raise ValueError("缺少柜台核对结果，禁止自动授权。")
+--- a/回测/wt_ema_pullback/paper/au/ctp/test_recovery.py
++++ b/回测/wt_ema_pullback/paper/au/ctp/test_recovery.py
+@@ -225,6 +225,33 @@
+         self.write()
+         with self.assertRaisesRegex(ValueError,"原始开仓"):
+             recovery.find_position(self.root,SYMBOL,20261221,20261218,short(),ACCOUNT)
++
++    def test_stale_available_short_requires_auto_and_verified_origin(self):
++        self.previous["account_key"] = ACCOUNT
++        self.write()
++        broker = dict(passed=True, trading_day=20261221, orders=[])
++
++        def match(allow=False, positions=None, snapshot=broker):
++            return recovery.find_position(self.root, SYMBOL, 20261221, 20261218,
++                                          positions or short(), ACCOUNT, snapshot,
++                                          allow_stale=allow)
++
++        with self.assertRaises(ValueError):
++            match()
++        with self.assertRaises(ValueError):
++            match(True, snapshot=None)
++        carry = match(True)
++        proof = live.auto_proof(dict(raw_contract="au2702", trading_day=20261221, recovery=carry))
++        self.assertEqual(proof["short"], dict(instrument="au2702", entry_day=20261217,
++                                              entry_price=797.54))
++        frozen = short()
++        frozen["short"]["preavail"] = 0
++        with self.assertRaises(ValueError):
++            match(True, frozen)
++        self.previous.pop("account_key")
++        self.write()
++        with self.assertRaises(ValueError):
++            match(True)
+ 
+     def test_observer_no_orders(self):
+         session=self.session(False)
