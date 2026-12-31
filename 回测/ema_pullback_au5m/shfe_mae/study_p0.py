@@ -37,14 +37,15 @@ def bars_for(lengths):
     return bars
 
 
-def run_window(rows, days, first, last):
+def run_window(rows, days, first, last, *, mae=.5, fill_filter=None):
     # Feed causal history to the price-based trend state. Orders remain disabled
     # until the window opens, so the new configuration starts with zero fills.
     prefix_end = bisect_right(days, last)
     trades, equity, _ = replay(
-        BarRows(rows[:prefix_end]), False, 1, early_exit=EarlyExitPolicy(Rule("mae_r", ">=", .5, 1)),
+        BarRows(rows[:prefix_end]), False, 1,
+        early_exit=EarlyExitPolicy(Rule("mae_r", ">=", mae, 1)) if mae is not None else None,
         tick=.02, multiplier=1000, fee_schedule=FEES, recovered_quotes=QUOTES,
-        repeat_ema20=True, second_band=True, invalidate=True,
+        repeat_ema20=True, second_band=True, invalidate=True, fill_filter=fill_filter,
         entry_filter=lambda bar, trend, entries, group: bar.day >= first and v3a_entry(bar, trend, entries, group),
     )
     equity = equity.loc[equity.day.between(first, last)].copy()
